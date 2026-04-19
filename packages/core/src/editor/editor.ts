@@ -348,6 +348,22 @@ export class Editor {
     return this.doc.users[peerId]
   }
 
+  // Map an Automerge actor id back to the user info of the peer who owns
+  // that actor. Used by the change log to render remote peers' names and
+  // colours. Returns undefined when the actor doesn't match any peer in
+  // doc.users (e.g. the peer never set a name/colour).
+  userInfoForActor(actor: string): UserInfo | undefined {
+    const peerId = this.peerIdForActor(actor)
+    return peerId ? this.doc.users[peerId] : undefined
+  }
+
+  peerIdForActor(actor: string): PeerId | undefined {
+    for (const peerId of Object.keys(this.doc.users)) {
+      if (actorIdFor(peerId) === actor) return peerId
+    }
+    return undefined
+  }
+
   // ——— History ————————————————————————————————————————————————————————————
 
   canUndo(): boolean {

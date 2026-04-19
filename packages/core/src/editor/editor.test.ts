@@ -182,6 +182,34 @@ describe('Editor — selection and user info', () => {
     ed.setUserColor('#aa00aa')
     expect(ed.userInfo()).toEqual({ name: 'Alice', color: '#aa00aa' })
   })
+
+  it('resolves a remote actor id back to that peer\'s user info', () => {
+    // Mimics the real sync path the change-log relies on: alice draws and
+    // sets her identity, bob (fresh) adopts alice's snapshot, then bob sets
+    // his own identity. Bob's doc.users now contains both peers, so
+    // userInfoForActor on either peer's change resolves to the right name.
+    const alice = makeEditor('alice')
+    alice.setUserName('Alice')
+    alice.setUserColor('#aa00aa')
+    alice.startStroke({ color: '#aa00aa', width: 2 })
+    alice.appendPoint({ x: 1, y: 1 })
+    alice.endStroke()
+
+    const bob = makeEditor('bob')
+    bob.replaceFromBytes(alice.exportBytes())
+    bob.setUserName('Bob')
+    bob.setUserColor('#00bbbb')
+
+    const seen = new Set<string>()
+    for (const ch of bob.getChanges()) {
+      const info = bob.userInfoForActor(ch.actor)
+      if (info?.name) seen.add(info.name)
+    }
+    expect(seen).toEqual(new Set(['Alice', 'Bob']))
+
+    // Unknown actor returns undefined, not a throw.
+    expect(bob.userInfoForActor('ffffffffffffffffffffffffffffffff')).toBeUndefined()
+  })
 })
 
 describe('Editor — change notifications', () => {

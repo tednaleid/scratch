@@ -281,8 +281,11 @@ function ActorChip({
   editor: Editor
   label?: string
 }) {
-  const color = actorColor(actor)
-  const name = label ?? actorLabel(actor, editor)
+  const remoteInfo = !actorMatchesPeerId(actor, editor.peerId)
+    ? editor.userInfoForActor(actor)
+    : undefined
+  const color = remoteInfo?.color ?? actorColor(actor)
+  const name = label ?? actorLabel(actor, editor, remoteInfo)
   return (
     <span
       style={{
@@ -314,12 +317,17 @@ function actorMatchesPeerId(actor: string, peerId: string): boolean {
   return actor === expected
 }
 
-function actorLabel(actor: string, editor: Editor): string {
+function actorLabel(
+  actor: string,
+  editor: Editor,
+  remoteInfo?: { name: string; color: string },
+): string {
   if (actorMatchesPeerId(actor, editor.peerId)) {
     const info = editor.userInfo(editor.peerId)
     if (info?.name) return info.name
     return 'me'
   }
+  if (remoteInfo?.name) return remoteInfo.name
   return actor.slice(0, 6)
 }
 
