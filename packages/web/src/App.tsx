@@ -29,14 +29,6 @@ export function App() {
     return editor.onChange(refresh)
   }, [editor])
 
-  // Keep selection state in sync when we change tools away from select.
-  useEffect(() => {
-    if (tool !== 'select' && editor.selected()) {
-      editor.selectStroke(null)
-      setSelection(null)
-    }
-  }, [tool, editor])
-
   return (
     <div
       style={{

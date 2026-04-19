@@ -17,7 +17,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
   const colorRef = useRef(color)
   const widthRef = useRef(width)
   const pointerRef = useRef<
-    | { kind: 'pen' }
+    | { kind: 'pen'; strokeId: string }
     | { kind: 'erase'; lastPoint: { x: number; y: number } | null }
     | { kind: 'move'; strokeId: string; lastPoint: { x: number; y: number } }
     | { kind: 'resize'; strokeId: string; startScale: number; origin: { x: number; y: number }; startDist: number }
@@ -100,9 +100,10 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     const currentTool = toolRef.current
 
     if (currentTool === 'pen') {
-      editor.startStroke({ color: colorRef.current, width: widthRef.current })
+      editor.selectStroke(null)
+      const strokeId = editor.startStroke({ color: colorRef.current, width: widthRef.current })
       editor.appendPoint(p)
-      pointerRef.current = { kind: 'pen' }
+      pointerRef.current = { kind: 'pen', strokeId }
     } else if (currentTool === 'eraser') {
       pointerRef.current = { kind: 'erase', lastPoint: p }
       const hit = hitTestTopmost(p)
@@ -158,6 +159,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     if (!state) return
     if (state.kind === 'pen') {
       editor.endStroke()
+      editor.selectStroke(state.strokeId)
     } else if (state.kind === 'move' || state.kind === 'resize') {
       editor.endGesture()
     }
