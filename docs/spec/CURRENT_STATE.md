@@ -17,7 +17,7 @@ The next load-bearing item is **transport reconnect/backoff** (Phase 5 #2) — a
 | 1.5 — change inspector | done | Bottom drawer reads `editor.getChanges()`, renders actor / message / hash / op count. Remote peers' names + colours render via `editor.userInfoForActor(actor)`. |
 | 2 — IndexedDB persistence | done | `IndexedDBStorage` adapter, debounced save, beforeunload flush. |
 | 2.5 — headless CLI | done | `just cli`, NDJSON I/O, every Editor command on stdin. `--memory`, `--verbose`, `--peer`, `--join <url>`. |
-| 3 — encrypted sync | done | Content-blind relay (node:http + ws), `EncryptedWebSocketTransport` (AES-GCM 256, 12B IV, kind byte inside the envelope), `SyncEngine` (sync-request / sync-payload / sync-snapshot), URL capability `#id=…&key=…`, room-scoped storage (`'solo'` vs `room:${roomId}`), in-place editor swap on Share, CLI `join <share-url>`. |
+| 3 — encrypted sync | done | Content-blind relay (node:http + ws), `EncryptedWebSocketTransport` (AES-GCM 256, 12B IV, kind byte inside the envelope), `SyncEngine` (sync-request / sync-payload / sync-snapshot, since superseded by Phase 5.1), URL capability `#roomId=…&key=…`, room-scoped storage (`'solo'` vs `room:${roomId}`), in-place editor swap on Share, CLI `join <share-url>`. |
 | 4 — collaboration UX | done | `WebSocketPresence` adapter, 20Hz throttled cursor broadcast, `<CursorLayer>` with idle prune, hover-tooltip with author name, eraser-drag coalesces to single undo. |
 | 5.1 — post-partition reconciliation | done | Per-peer `Automerge.SyncState` bloom sync. Sender-tagged hello / sync / snapshot frames inside the AES-GCM envelope. Hello resets peerState on receive (solves the stale-bloom bug after reconnect). |
 | 5 — remaining | open | See "Backlog" below. |

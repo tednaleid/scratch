@@ -80,7 +80,14 @@ describe('end-to-end encrypted sync through the relay', () => {
     alice.editor.appendPoint({ x: 20, y: 20 })
     alice.editor.endStroke()
 
-    await waitFor(() => Object.keys(bob.editor.snapshot().strokes).length === 1)
+    // Wait for the full stroke to land — bloom sync delivers each Automerge
+    // change separately, so the stroke entry can arrive a tick before the
+    // appendPoint changes.
+    await waitFor(() => {
+      const strokes = bob.editor.snapshot().strokes
+      const ids = Object.keys(strokes)
+      return ids.length === 1 && (strokes[ids[0]!]?.points.length ?? 0) === 2
+    })
 
     const aliceStrokes = bob.editor.snapshot().strokeOrder
     expect(aliceStrokes).toHaveLength(1)

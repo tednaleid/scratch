@@ -128,13 +128,13 @@ describe('CLI command dispatch', () => {
     const h = makeHarness({
       connectRoom: async (url) => ({ ok: true, roomId: 'rm123', peerId: 'alice', url }),
     })
-    await h.run('join https://example.com/#id=rm123&key=AAAA')
+    await h.run('join https://example.com/#roomId=rm123&key=AAAA')
     const joined = h.events.find((e) => e.t === 'joined')
     expect(joined).toMatchObject({
       t: 'joined',
       roomId: 'rm123',
       peerId: 'alice',
-      url: 'https://example.com/#id=rm123&key=AAAA',
+      url: 'https://example.com/#roomId=rm123&key=AAAA',
     })
   })
 
@@ -156,7 +156,7 @@ describe('CLI command dispatch', () => {
 
   it('join refuses when already in a room', async () => {
     const h = makeHarness({ isInRoom: () => true })
-    await h.run('join https://example.com/#id=rm&key=AAAA')
+    await h.run('join https://example.com/#roomId=rm&key=AAAA')
     const errs = h.events.filter((e) => e.t === 'error' && e.cmd === 'join')
     expect(errs).toHaveLength(1)
     expect(errs[0]?.msg).toMatch(/already/)

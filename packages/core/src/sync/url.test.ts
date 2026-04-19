@@ -38,26 +38,31 @@ describe('room capability', () => {
 
   it('parses a well-formed fragment', () => {
     const key = base64UrlEncode(new Uint8Array(32).fill(7))
-    const cap = parseFragment(`#id=abcdefghij12&key=${key}`)
+    const cap = parseFragment(`#roomId=abcdefghij12&key=${key}`)
     expect(cap?.roomId).toBe('abcdefghij12')
     expect(cap?.keyBytes).toHaveLength(32)
   })
 
   it('rejects fragments with short keys', () => {
     const shortKey = base64UrlEncode(new Uint8Array(10))
-    expect(parseFragment(`#id=abcdefgh&key=${shortKey}`)).toBeNull()
+    expect(parseFragment(`#roomId=abcdefgh&key=${shortKey}`)).toBeNull()
   })
 
   it('rejects fragments with garbage room ids', () => {
     const key = base64UrlEncode(new Uint8Array(32))
-    expect(parseFragment(`#id=!@#$&key=${key}`)).toBeNull()
-    expect(parseFragment(`#id=short&key=${key}`)).toBeNull()
+    expect(parseFragment(`#roomId=!@#$&key=${key}`)).toBeNull()
+    expect(parseFragment(`#roomId=short&key=${key}`)).toBeNull()
   })
 
-  it('rejects fragments missing id or key', () => {
+  it('rejects fragments missing roomId or key', () => {
     const key = base64UrlEncode(new Uint8Array(32))
     expect(parseFragment(`#key=${key}`)).toBeNull()
-    expect(parseFragment(`#id=abcdefghij12`)).toBeNull()
+    expect(parseFragment(`#roomId=abcdefghij12`)).toBeNull()
+  })
+
+  it('rejects the legacy `#id=` spelling (no backwards compat)', () => {
+    const key = base64UrlEncode(new Uint8Array(32))
+    expect(parseFragment(`#id=abcdefghij12&key=${key}`)).toBeNull()
   })
 
   it('buildShareUrl / parseShareUrl round-trip', () => {
