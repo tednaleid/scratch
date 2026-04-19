@@ -1,0 +1,189 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { FakeClock } from '../testing/fake-clock.js'
+import { SeededIdGenerator } from '../testing/seeded-ids.js'
+import { Editor } from './editor.js'
+
+function makeEditor(peerId = 'alice'): Editor {
+  return Editor.create({
+    peerId,
+    clock: new FakeClock(100),
+    ids: new SeededIdGenerator(peerId),
+  })
+}
+
+describe('Editor — solo drawing', () => {
+  let ed: Editor
+
+  beforeEach(() => {
+    ed = makeEditor()
+  })
+
+  it('creates an empty document', () => {
+    const doc = ed.snapshot()
+    expect(doc.strokes).toEqual({})
+    expect(doc.strokeOrder).toEqual([])
+  })
+
+  it('starts, appends points to, and ends a stroke', () => {
+    const id = ed.startStroke({ color: '#ff0000', width: 3 })
+    ed.appendPoint({ x: 10, y: 20 })
+    ed.appendPoint({ x: 15, y: 25 })
+    ed.endStroke()
+
+    const doc = ed.snapshot()
+    expect(doc.strokeOrder).toEqual([id])
+    expect(doc.strokes[id]!.color).toBe('#ff0000')
+    expect(doc.strokes[id]!.points).toHaveLength(2)
+    expect(doc.strokes[id]!.points[0]).toMatchObject({ x: 10, y: 20 })
+  })
+
+  it('refuses to start a stroke while one is in progress', () => {
+    ed.startStroke({ color: '#000', width: 1 })
+    expect(() => ed.startStroke({ color: '#000', width: 1 })).toThrow()
+  })
+
+  it('erases a stroke', () => {
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.appendPoint({ x: 1, y: 1 })
+    ed.endStroke()
+    expect(ed.eraseStroke(id)).toBe(true)
+    expect(ed.snapshot().strokes[id]).toBeUndefined()
+    expect(ed.snapshot().strokeOrder).not.toContain(id)
+  })
+
+  it('erase of non-existent stroke returns false', () => {
+    expect(ed.eraseStroke('nope')).toBe(false)
+  })
+})
+
+describe('Editor — undo/redo', () => {
+  it('undoes and redoes a new stroke', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#f00', width: 2 })
+    ed.appendPoint({ x: 5, y: 5 })
+    ed.endStroke()
+
+    ed.undo()
+    expect(ed.snapshot().strokes[id]).toBeUndefined()
+    expect(ed.snapshot().strokeOrder).not.toContain(id)
+
+    ed.redo()
+    expect(ed.snapshot().strokes[id]).toBeDefined()
+    expect(ed.snapshot().strokeOrder).toContain(id)
+  })
+
+  it('undoes an erase by restoring the exact snapshot', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#0f0', width: 4 })
+    ed.appendPoint({ x: 1, y: 2 })
+    ed.appendPoint({ x: 3, y: 4 })
+    ed.endStroke()
+    const before = structuredClone(ed.snapshot().strokes[id])
+
+    ed.eraseStroke(id)
+    expect(ed.snapshot().strokes[id]).toBeUndefined()
+
+    ed.undo()
+    expect(ed.snapshot().strokes[id]).toEqual(before)
+  })
+
+  it('undoes a color change', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.setStrokeColor(id, '#ff0000')
+    expect(ed.snapshot().strokes[id]!.color).toBe('#ff0000')
+    ed.undo()
+    expect(ed.snapshot().strokes[id]!.color).toBe('#000')
+    ed.redo()
+    expect(ed.snapshot().strokes[id]!.color).toBe('#ff0000')
+  })
+
+  it('coalesces a drag gesture into a single undo entry', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.translateStroke(id, 10, 0)
+    ed.translateStroke(id, 5, 0)
+    ed.translateStroke(id, 2, 3)
+    ed.endGesture()
+    expect(ed.snapshot().strokes[id]!.transform.x).toBe(17)
+    expect(ed.snapshot().strokes[id]!.transform.y).toBe(3)
+
+    ed.undo()
+    expect(ed.snapshot().strokes[id]!.transform.x).toBe(0)
+    expect(ed.snapshot().strokes[id]!.transform.y).toBe(0)
+  })
+
+  it('undo and redo of resize', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.resizeStroke(id, 2)
+    ed.endGesture()
+    ed.undo()
+    expect(ed.snapshot().strokes[id]!.transform.scale).toBe(1)
+    ed.redo()
+    expect(ed.snapshot().strokes[id]!.transform.scale).toBe(2)
+  })
+
+  it('redo stack clears on a new edit after undo', () => {
+    const ed = makeEditor()
+    ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.undo()
+    expect(ed.canRedo()).toBe(true)
+
+    ed.startStroke({ color: '#fff', width: 1 })
+    ed.endStroke()
+    expect(ed.canRedo()).toBe(false)
+  })
+})
+
+describe('Editor — selection and user info', () => {
+  it('selects and deselects an existing stroke', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.selectStroke(id)
+    expect(ed.selected()).toBe(id)
+    ed.selectStroke(null)
+    expect(ed.selected()).toBeNull()
+  })
+
+  it('ignores selection of unknown strokes', () => {
+    const ed = makeEditor()
+    ed.selectStroke('ghost')
+    expect(ed.selected()).toBeNull()
+  })
+
+  it('deselects when the selected stroke is erased', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    ed.selectStroke(id)
+    ed.eraseStroke(id)
+    expect(ed.selected()).toBeNull()
+  })
+
+  it('stores user name and color in the doc', () => {
+    const ed = makeEditor()
+    ed.setUserName('Alice')
+    ed.setUserColor('#aa00aa')
+    expect(ed.userInfo()).toEqual({ name: 'Alice', color: '#aa00aa' })
+  })
+})
+
+describe('Editor — change notifications', () => {
+  it('fires local events on mutations', () => {
+    const ed = makeEditor()
+    const events: string[] = []
+    ed.onChange((e) => events.push(e.source))
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.appendPoint({ x: 1, y: 1 })
+    ed.endStroke()
+    ed.setStrokeColor(id, '#fff')
+    expect(events.every((e) => e === 'local')).toBe(true)
+    expect(events.length).toBeGreaterThanOrEqual(4)
+  })
+})
