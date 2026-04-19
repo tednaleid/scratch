@@ -1,25 +1,76 @@
-import { useEffect, useState } from 'react'
-import type { Editor } from '@scratch/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  buildShareUrl,
+  generateRoomCapability,
+  parseFragment,
+  type PeerId,
+} from '@scratch/core'
 import { DrawingCanvas, type Tool } from './canvas/DrawingCanvas.js'
 import { Toolbar } from './ui/Toolbar.js'
 import { SidePanel } from './ui/SidePanel.js'
 import { NameDialog } from './ui/NameDialog.js'
 import { ChangeLog } from './ui/ChangeLog.js'
-import { createEditor } from './bootstrap.js'
-import { loadUserInfo, persistUserName } from './identity.js'
+import { openDoc, type Boot, type OpenedDoc } from './bootstrap.js'
+import { loadOrCreatePeerId, loadUserInfo, persistUserName } from './identity.js'
 
 export function App() {
-  const [editor, setEditor] = useState<Editor | null>(null)
+  const [peerId] = useState<PeerId>(() => loadOrCreatePeerId())
+  const [opened, setOpened] = useState<OpenedDoc | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    createEditor().then((ed) => {
-      if (!cancelled) setEditor(ed)
+    let current: OpenedDoc | null = null
+    const initialBoot: Boot = (() => {
+      const cap = parseFragment(window.location.hash)
+      return cap ? { kind: 'room', cap } : { kind: 'solo' }
+    })()
+    openDoc(initialBoot, peerId).then((doc) => {
+      if (cancelled) {
+        void doc.dispose()
+        return
+      }
+      current = doc
+      setOpened(doc)
     })
-    return () => { cancelled = true }
-  }, [])
+    return () => {
+      cancelled = true
+      if (current) void current.dispose()
+    }
+  }, [peerId])
 
-  if (!editor) {
+  const sharing = useRef(false)
+  const [shareMessage, setShareMessage] = useState<string | undefined>(undefined)
+
+  const handleShare = useCallback(async () => {
+    if (sharing.current || !opened) return
+    sharing.current = true
+    try {
+      if (opened.roomId) {
+        const url = window.location.href
+        await tryClipboard(url)
+        flashMessage(setShareMessage, 'Link copied')
+        return
+      }
+      const cap = generateRoomCapability()
+      const seedFromSoloBytes = opened.editor.exportBytes()
+      const base = window.location.origin + window.location.pathname
+      const shareUrl = buildShareUrl(base, cap)
+      window.history.replaceState(null, '', shareUrl)
+      await tryClipboard(shareUrl)
+      const prev = opened
+      const next = await openDoc({ kind: 'room', cap, seedFromSoloBytes }, peerId)
+      setOpened(next)
+      void prev.dispose()
+      flashMessage(setShareMessage, 'Link copied')
+    } catch (err) {
+      console.warn('share failed', err)
+      flashMessage(setShareMessage, 'Share failed')
+    } finally {
+      sharing.current = false
+    }
+  }, [opened, peerId])
+
+  if (!opened) {
     return (
       <div
         style={{
@@ -35,10 +86,42 @@ export function App() {
       </div>
     )
   }
-  return <Workspace editor={editor} />
+  return (
+    <Workspace
+      opened={opened}
+      onShare={handleShare}
+      shareMessage={shareMessage}
+    />
+  )
 }
 
-function Workspace({ editor }: { editor: Editor }) {
+async function tryClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch (err) {
+    console.warn('clipboard write failed', err)
+  }
+}
+
+function flashMessage(
+  set: (v: string | undefined) => void,
+  msg: string,
+  durationMs = 2000,
+): void {
+  set(msg)
+  setTimeout(() => set(undefined), durationMs)
+}
+
+function Workspace({
+  opened,
+  onShare,
+  shareMessage,
+}: {
+  opened: OpenedDoc
+  onShare: () => void
+  shareMessage?: string
+}) {
+  const { editor, syncEngine } = opened
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState('#1a1a1a')
   const [width, setWidth] = useState(3)
@@ -95,6 +178,9 @@ function Workspace({ editor }: { editor: Editor }) {
         changeCount={changeCount}
         showInspector={showInspector}
         onToggleInspector={() => setShowInspector((v) => !v)}
+        syncEngine={syncEngine}
+        onShare={onShare}
+        syncStatusMessage={shareMessage}
       />
 
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

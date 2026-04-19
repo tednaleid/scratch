@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
-import type { Editor } from '@scratch/core'
+import type { Editor, SyncEngine } from '@scratch/core'
 import type { Tool } from '../canvas/DrawingCanvas.js'
+import { SyncStatus } from './SyncStatus.js'
 
 export type ToolbarProps = {
   editor: Editor
@@ -15,6 +16,10 @@ export type ToolbarProps = {
   changeCount: number
   showInspector: boolean
   onToggleInspector: () => void
+  syncEngine: SyncEngine | null
+  onShare: () => void
+  shareDisabled?: boolean
+  syncStatusMessage?: string
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -65,6 +70,15 @@ export function Toolbar(props: ToolbarProps) {
       />
       <span style={{ width: 24, textAlign: 'right' }}>{props.width}</span>
 
+      <button
+        style={btn(false)}
+        onClick={props.onShare}
+        disabled={props.shareDisabled}
+        title="Generate a share link and start a collaborative room"
+      >
+        Share
+      </button>
+
       <div style={{ flex: 1 }} />
       <button
         style={btn(false)}
@@ -87,6 +101,7 @@ export function Toolbar(props: ToolbarProps) {
       >
         Changes ({props.changeCount})
       </button>
+      <SyncStatus syncEngine={props.syncEngine} transientMessage={props.syncStatusMessage} />
     </div>
   )
 }
