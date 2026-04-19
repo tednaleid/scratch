@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { IDENTITY_TRANSFORM, type Stroke } from '../document/schema.js'
-import { applyTransform, pointInStroke } from './hit-test.js'
+import { localCenter, pointInStroke, worldCenter, worldPoint } from './hit-test.js'
 
 function makeStroke(points: Array<{ x: number; y: number }>, width = 4): Stroke {
   return {
@@ -35,18 +35,47 @@ describe('hit-test', () => {
     expect(pointInStroke({ x: 50, y: 6 }, stroke, 5)).toBe(true)
   })
 
-  it('transform applies to stroke before hit-testing', () => {
+  it('scale enlarges the hit threshold', () => {
+    const stroke = makeStroke([{ x: 0, y: 0 }, { x: 100, y: 0 }], 4)
+    stroke.transform.scale = 3
+    // Width 4 × scale 3 → threshold 6. A point 5px off the line should now hit.
+    expect(pointInStroke({ x: 50, y: 5 }, stroke)).toBe(true)
+  })
+
+  it('translate shifts the hit location', () => {
     const stroke = makeStroke([{ x: 0, y: 0 }, { x: 100, y: 0 }], 4)
     stroke.transform.x = 500
-    stroke.transform.y = 0
     expect(pointInStroke({ x: 50, y: 0 }, stroke)).toBe(false)
     expect(pointInStroke({ x: 550, y: 0 }, stroke)).toBe(true)
   })
 
-  it('applyTransform rotates points', () => {
-    const t = { x: 0, y: 0, scale: 1, rotate: 90 }
-    const out = applyTransform({ x: 10, y: 0 }, t)
-    expect(out.x).toBeCloseTo(0, 5)
+  it('rotate 90° pivots around the stroke centre, not the origin', () => {
+    // Horizontal line from (100, 100) to (200, 100); local centre is (150, 100).
+    const stroke = makeStroke([{ x: 100, y: 100 }, { x: 200, y: 100 }], 4)
+    stroke.transform.rotate = 90
+
+    // After centre-rotation the stroke becomes a vertical line through (150, 100)
+    // spanning y 50 → 150.
+    expect(pointInStroke({ x: 150, y: 75 }, stroke)).toBe(true)
+    expect(pointInStroke({ x: 150, y: 125 }, stroke)).toBe(true)
+    // The original horizontal location is now empty.
+    expect(pointInStroke({ x: 100, y: 100 }, stroke, 3)).toBe(false)
+  })
+
+  it('localCenter / worldCenter track the bounding box centre', () => {
+    const stroke = makeStroke([{ x: 10, y: 20 }, { x: 30, y: 40 }])
+    expect(localCenter(stroke)).toEqual({ cx: 20, cy: 30 })
+    stroke.transform.x = 5
+    stroke.transform.y = 7
+    expect(worldCenter(stroke)).toEqual({ x: 25, y: 37 })
+  })
+
+  it('worldPoint rotates around the stroke centre', () => {
+    const stroke = makeStroke([{ x: 0, y: 0 }, { x: 20, y: 0 }])
+    stroke.transform.rotate = 90
+    // Centre is (10, 0). Point (20, 0) is 10 right of centre, rotated 90° → 10 below centre.
+    const out = worldPoint({ x: 20, y: 0 }, stroke)
+    expect(out.x).toBeCloseTo(10, 5)
     expect(out.y).toBeCloseTo(10, 5)
   })
 

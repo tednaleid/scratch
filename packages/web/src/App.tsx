@@ -15,6 +15,7 @@ export function App() {
   const [selection, setSelection] = useState<string | null>(null)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+  const [, setVersion] = useState(0)
   const [needsName, setNeedsName] = useState(() => !loadUserInfo(editor.peerId).name)
 
   useEffect(() => {
@@ -22,6 +23,7 @@ export function App() {
       setSelection(editor.selected())
       setCanUndo(editor.canUndo())
       setCanRedo(editor.canRedo())
+      setVersion((v) => v + 1)
     }
     refresh()
     return editor.onChange(refresh)

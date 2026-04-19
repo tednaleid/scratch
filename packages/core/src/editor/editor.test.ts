@@ -157,6 +157,16 @@ describe('Editor — selection and user info', () => {
     expect(ed.selected()).toBeNull()
   })
 
+  it('fires a change event when selection changes', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    const events: string[] = []
+    ed.onChange((e) => events.push(e.source))
+    ed.selectStroke(id)
+    expect(events).toContain('local')
+  })
+
   it('deselects when the selected stroke is erased', () => {
     const ed = makeEditor()
     const id = ed.startStroke({ color: '#000', width: 1 })

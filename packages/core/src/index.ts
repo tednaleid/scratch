@@ -7,7 +7,13 @@ export type {
   EditorListener,
   EditorChangeEvent,
 } from './editor/editor.js'
-export { pointInStroke, applyTransform } from './editor/hit-test.js'
+export {
+  pointInStroke,
+  worldPoint,
+  worldCenter,
+  worldBbox,
+  localCenter,
+} from './editor/hit-test.js'
 export type { InverseOp } from './editor/undo.js'
 export { systemClock } from './ports/clock.js'
 export type { Clock } from './ports/clock.js'

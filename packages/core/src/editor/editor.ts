@@ -149,7 +149,9 @@ export class Editor {
 
   selectStroke(id: StrokeId | null): void {
     if (id !== null && !this.doc.strokes[id]) return
+    if (this.selection === id) return
     this.selection = id
+    this.emit('local')
   }
 
   selected(): StrokeId | null {

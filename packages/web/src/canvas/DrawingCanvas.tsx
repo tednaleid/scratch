@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { Editor, pointInStroke } from '@scratch/core'
-import { computeWorldBbox, renderDoc } from './StrokeRenderer.js'
+import { Editor, pointInStroke, worldBbox, worldCenter } from '@scratch/core'
+import { renderDoc } from './StrokeRenderer.js'
 
 export type Tool = 'pen' | 'eraser' | 'select'
 
@@ -77,7 +77,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     for (let i = doc.strokeOrder.length - 1; i >= 0; i--) {
       const id = doc.strokeOrder[i]!
       const stroke = doc.strokes[id]
-      if (stroke && pointInStroke(p, stroke, 4)) return id
+      if (stroke && pointInStroke(p, stroke, 8)) return id
     }
     return null
   }
@@ -87,7 +87,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     const doc = editor.snapshot()
     const stroke = doc.strokes[selection]
     if (!stroke) return false
-    const bbox = computeWorldBbox(stroke)
+    const bbox = worldBbox(stroke)
     if (!bbox) return false
     const hx = bbox.maxX + 5
     const hy = bbox.maxY + 5
@@ -111,17 +111,15 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
       const selection = editor.selected()
       if (selection && isResizeHandle(p, selection)) {
         const stroke = editor.snapshot().strokes[selection]!
-        const bbox = computeWorldBbox(stroke)!
-        const origin = { x: stroke.transform.x, y: stroke.transform.y }
-        const startDist = Math.hypot(p.x - origin.x, p.y - origin.y)
+        const origin = worldCenter(stroke)
+        const startDist = Math.max(1, Math.hypot(p.x - origin.x, p.y - origin.y))
         pointerRef.current = {
           kind: 'resize',
           strokeId: selection,
           startScale: stroke.transform.scale,
           origin,
-          startDist: Math.max(1, startDist),
+          startDist,
         }
-        void bbox
       } else {
         const hit = hitTestTopmost(p)
         editor.selectStroke(hit)

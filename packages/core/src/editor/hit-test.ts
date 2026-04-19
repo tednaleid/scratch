@@ -1,16 +1,57 @@
-import type { Stroke, Transform } from '../document/schema.js'
+import type { Stroke } from '../document/schema.js'
 
-export function applyTransform(
-  point: { x: number; y: number },
-  t: Transform,
+export function localCenter(stroke: Stroke): { cx: number; cy: number } {
+  if (stroke.points.length === 0) return { cx: 0, cy: 0 }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of stroke.points) {
+    if (p.x < minX) minX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.x > maxX) maxX = p.x
+    if (p.y > maxY) maxY = p.y
+  }
+  return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 }
+}
+
+export function worldPoint(
+  local: { x: number; y: number },
+  stroke: Stroke,
+  center: { cx: number; cy: number } = localCenter(stroke),
 ): { x: number; y: number } {
+  const t = stroke.transform
+  const dx = (local.x - center.cx) * t.scale
+  const dy = (local.y - center.cy) * t.scale
   const cos = Math.cos((t.rotate * Math.PI) / 180)
   const sin = Math.sin((t.rotate * Math.PI) / 180)
-  const sx = point.x * t.scale
-  const sy = point.y * t.scale
-  const rx = sx * cos - sy * sin
-  const ry = sx * sin + sy * cos
-  return { x: rx + t.x, y: ry + t.y }
+  const rx = dx * cos - dy * sin
+  const ry = dx * sin + dy * cos
+  return { x: rx + center.cx + t.x, y: ry + center.cy + t.y }
+}
+
+export function worldCenter(stroke: Stroke): { x: number; y: number } {
+  const { cx, cy } = localCenter(stroke)
+  return { x: cx + stroke.transform.x, y: cy + stroke.transform.y }
+}
+
+export function worldBbox(
+  stroke: Stroke,
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (stroke.points.length === 0) return null
+  const center = localCenter(stroke)
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of stroke.points) {
+    const w = worldPoint(p, stroke, center)
+    if (w.x < minX) minX = w.x
+    if (w.y < minY) minY = w.y
+    if (w.x > maxX) maxX = w.x
+    if (w.y > maxY) maxY = w.y
+  }
+  return { minX, minY, maxX, maxY }
 }
 
 export function pointInStroke(
@@ -19,9 +60,10 @@ export function pointInStroke(
   tolerance = 0,
 ): boolean {
   if (stroke.points.length === 0) return false
-  const threshold = stroke.width / 2 + tolerance
+  const threshold = (stroke.width * stroke.transform.scale) / 2 + tolerance
 
-  const transformed = stroke.points.map((p) => applyTransform(p, stroke.transform))
+  const center = localCenter(stroke)
+  const transformed = stroke.points.map((p) => worldPoint(p, stroke, center))
   if (transformed.length === 1) {
     return distance(cursor, transformed[0]!) <= threshold
   }
