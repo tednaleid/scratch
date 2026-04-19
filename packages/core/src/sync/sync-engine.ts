@@ -49,7 +49,7 @@ export class SyncEngine {
   private broadcastLocalChange(): void {
     const editor = this.opts.editor
     const all = editor.getChanges()
-    if (all.length <= 1) return // still just the init; nothing to share
+    if (this.isFresh()) return // identity-only or empty doc — nothing worth sharing
 
     // First time we go beyond fresh: announce our whole doc as a snapshot
     // so any peer that hasn't seen us yet can adopt it.
@@ -138,7 +138,10 @@ export class SyncEngine {
     }
   }
 
+  // "Fresh" = we have no drawn content yet. Peer-identity changes
+  // (set-user-color, set-user-name) don't count — they're metadata that can
+  // be re-applied after we adopt a remote snapshot, so losing them is fine.
   private isFresh(): boolean {
-    return this.opts.editor.getChanges().length <= 1
+    return Object.keys(this.opts.editor.snapshot().strokes).length === 0
   }
 }

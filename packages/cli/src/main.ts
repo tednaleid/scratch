@@ -26,6 +26,7 @@ type Args = {
   memory: boolean
   peerId: string
   verbose: boolean
+  join: string | null
 }
 
 function parseArgs(argv: string[]): Args {
@@ -34,6 +35,7 @@ function parseArgs(argv: string[]): Args {
   let memory = false
   let peerId = ''
   let verbose = false
+  let join: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     switch (a) {
@@ -42,13 +44,14 @@ function parseArgs(argv: string[]): Args {
       case '--memory': memory = true; break
       case '--peer': peerId = argv[++i] ?? ''; break
       case '--verbose': verbose = true; break
+      case '--join': join = argv[++i] ?? null; break
       case '--help':
       case '-h':
         printHelp()
         process.exit(0)
     }
   }
-  return { docId, dir, memory, peerId, verbose }
+  return { docId, dir, memory, peerId, verbose, join }
 }
 
 function printHelp(): void {
@@ -63,6 +66,9 @@ Flags:
   --memory       Use in-memory storage (no persistence). Overrides --dir.
   --peer <id>    Peer id (default: random UUID). Keeps identity stable across runs.
   --verbose      Emit one {t:"change"} event per Automerge change as it happens.
+  --join <url>   Auto-join the room at <url> after startup. Equivalent to
+                 typing 'join <url>' on stdin. Useful with --verbose for a
+                 read-only observer (see 'just listen').
 
 Commands on stdin (one per line):
   set-name <name>          | set-color <hex>
@@ -156,17 +162,23 @@ async function main(): Promise<void> {
   }
 
   let quitting = false
+  const ctx = {
+    editor: session.editor,
+    out,
+    save: session.save,
+    onQuit: () => { quitting = true },
+    connectRoom,
+    isInRoom: () => room.engine !== null,
+  }
+
+  if (args.join) {
+    await dispatch(`join ${args.join}`, ctx)
+  }
+
   const rl = createInterface({ input: process.stdin })
   for await (const line of rl) {
     if (quitting) break
-    await dispatch(line, {
-      editor: session.editor,
-      out,
-      save: session.save,
-      onQuit: () => { quitting = true },
-      connectRoom,
-      isInRoom: () => room.engine !== null,
-    })
+    await dispatch(line, ctx)
     if (quitting) break
   }
 

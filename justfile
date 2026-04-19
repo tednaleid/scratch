@@ -112,6 +112,14 @@ cli-demo:
 smoke-cli:
     bun run scripts/smoke-cli.ts
 
+# Read-only observer for a share URL — joins the room and prints every
+# Automerge change to stdout as NDJSON. Useful for debugging "why aren't my
+# two browsers syncing?" Ctrl-C to exit. Set SCRATCH_RELAY_URL if you're
+# not pointing at the default ws://localhost:8787.
+# Usage: just listen 'http://localhost:5173/#id=...&key=...'
+listen URL:
+    bun run packages/cli/src/main.ts --memory --verbose --peer observer --join '{{URL}}'
+
 # Run Playwright e2e tests (boots relay + web server)
 e2e:
     bun run --filter @scratch/web e2e
