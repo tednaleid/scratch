@@ -1,6 +1,6 @@
 # Architecture
 
-This document is the evergreen reference for the design of **Scratch** (the repo directory is still named `localfirsttest` pending a rename). It reflects the current state of the code plus the decisions that shaped it. When a design decision changes, update this file.
+This document is the evergreen reference for the design of **Scratch**. It reflects the current state of the code plus the decisions that shaped it. When a design decision changes, update this file.
 
 For the backlog of work and phase definitions, see [`docs/spec/plan.md`](./docs/spec/plan.md). For the original research that motivates the whole project, see [`docs/spec/research.md`](./docs/spec/research.md).
 

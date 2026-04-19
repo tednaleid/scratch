@@ -1,6 +1,5 @@
-# Plan: Local-first collaborative drawing spike
+# Plan: Local-first collaborative drawing spike (Scratch)
 
-**Working directory:** `/Users/tednaleid/Library/CloudStorage/Dropbox/code/scratch/localfirsttest`
 **Plan artifact destination (when executed):** `docs/spec/` in this repo
 **Source research:** `docs/spec/research.md` (the Limn CRDT migration plan)
 
@@ -67,7 +66,7 @@ The dotted rule: **nothing in `core/` imports `crypto.subtle`, `IndexedDB`, `Web
 ## Repo layout
 
 ```
-localfirsttest/
+scratch/
   justfile                      # all common commands
   package.json                  # bun workspace root
   bun.lock

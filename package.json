@@ -1,5 +1,5 @@
 {
-  "name": "localfirsttest",
+  "name": "scratch",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*"],

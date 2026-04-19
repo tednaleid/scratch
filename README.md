@@ -2,8 +2,6 @@
 
 A research spike for local-first collaborative apps built on CRDTs. The domain is intentionally simple: a browser-based collaborative drawing canvas with vector strokes, selection, undo/redo, and (eventually) URL-based real-time sharing with end-to-end encryption.
 
-> The repo directory is still named `localfirsttest` for now; the project itself is Scratch (after "scratch pad", and because it's where we scratch out the research).
-
 The original motivation and high-level plan live under [`docs/spec/`](./docs/spec/):
 - `research.md` — the original architecture study this work is based on.
 - `plan.md` — the full implementation plan, kept in sync with what's built.

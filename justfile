@@ -1,4 +1,4 @@
-# localfirsttest — collaborative drawing spike
+# Scratch — collaborative drawing spike
 
 # List available recipes
 default:
