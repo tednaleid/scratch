@@ -16,6 +16,14 @@ test:
 test-watch:
     bun run test:watch
 
+# Run a subset of tests, e.g. `just test-only integration` or `just test-only -t 'late peer'`
+test-only *ARGS:
+    bunx vitest run {{ARGS}}
+
+# Same, with sync-engine tracing to stderr (SYNC_DEBUG=1)
+test-sync *ARGS:
+    SYNC_DEBUG=1 bunx vitest run {{ARGS}}
+
 # Run tests with coverage
 coverage:
     bunx vitest run --coverage

@@ -32,6 +32,7 @@
       "name": "@scratch/relay",
       "version": "0.0.0",
       "dependencies": {
+        "@scratch/core": "workspace:*",
         "ws": "^8.18.0",
       },
       "devDependencies": {

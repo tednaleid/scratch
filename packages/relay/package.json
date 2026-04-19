@@ -8,6 +8,7 @@
     "dev": "bun --hot run src/server.ts"
   },
   "dependencies": {
+    "@scratch/core": "workspace:*",
     "ws": "^8.18.0"
   },
   "devDependencies": {

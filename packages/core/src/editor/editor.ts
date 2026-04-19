@@ -115,6 +115,16 @@ export class Editor {
     this.emit('remote')
   }
 
+  // Replace this peer's doc with the loaded snapshot, keeping our actor id.
+  // Use this when joining a room — preserves our identity for subsequent
+  // local changes while adopting the remote history as our own.
+  replaceFromBytes(bytes: Uint8Array): void {
+    this.doc = Automerge.load<ScratchDoc>(bytes, { actor: actorIdFor(this.peerId) })
+    this.decodedCache = []
+    this.decodedCount = 0
+    this.emit('remote')
+  }
+
   merge(other: Editor): void {
     this.doc = Automerge.merge(this.doc, other.doc)
     this.emit('remote')
@@ -129,7 +139,18 @@ export class Editor {
 
   changesSinceHeads(remoteHeads: Automerge.Heads): Uint8Array[] {
     if (remoteHeads.length === 0) return Automerge.getAllChanges(this.doc)
-    return Automerge.getChanges(Automerge.view(this.doc, remoteHeads), this.doc)
+    try {
+      return Automerge.getChanges(Automerge.view(this.doc, remoteHeads), this.doc)
+    } catch {
+      // Remote has heads we don't know. Caller should fall back to a snapshot.
+      return Automerge.getAllChanges(this.doc)
+    }
+  }
+
+  knowsHeads(remoteHeads: Automerge.Heads): boolean {
+    if (remoteHeads.length === 0) return true
+    const myHashes = new Set(this.getChanges().map((c) => c.hash))
+    return remoteHeads.every((h) => myHashes.has(h))
   }
 
   // ——— Drawing ————————————————————————————————————————————————————————————

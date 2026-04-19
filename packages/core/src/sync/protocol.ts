@@ -7,21 +7,27 @@ export const FRAME_KIND_PRESENCE = 0x02
 
 // Plaintext layout inside a sync frame:
 //   [1-byte type]
-//     0x01 sync-request:  [4-byte BE N]  [N heads as 32-byte hashes]
-//     0x02 sync-payload:  [4-byte BE M]  [M Automerge changes, each
-//                                         length-prefixed with 4-byte BE]
+//     0x01 sync-request:   [4-byte BE N]  [N heads as 32-byte hashes]
+//     0x02 sync-payload:   [4-byte BE M]  [M Automerge changes, each
+//                                          length-prefixed with 4-byte BE]
+//     0x03 sync-snapshot:  [4-byte BE L]  [L bytes of Automerge.save(doc)]
 export const SYNC_REQUEST = 0x01
 export const SYNC_PAYLOAD = 0x02
+export const SYNC_SNAPSHOT = 0x03
 
 export type SyncRequest = { type: 'sync-request'; heads: string[] }
 export type SyncPayload = { type: 'sync-payload'; changes: Uint8Array[] }
-export type SyncMessage = SyncRequest | SyncPayload
+export type SyncSnapshot = { type: 'sync-snapshot'; savedDoc: Uint8Array }
+export type SyncMessage = SyncRequest | SyncPayload | SyncSnapshot
 
 export function encodeSync(msg: SyncMessage): Uint8Array {
   if (msg.type === 'sync-request') {
     const parts: Uint8Array[] = [u8(SYNC_REQUEST), u32be(msg.heads.length)]
     for (const h of msg.heads) parts.push(hexToBytes(h))
     return concat(parts)
+  }
+  if (msg.type === 'sync-snapshot') {
+    return concat([u8(SYNC_SNAPSHOT), u32be(msg.savedDoc.length), msg.savedDoc])
   }
   const parts: Uint8Array[] = [u8(SYNC_PAYLOAD), u32be(msg.changes.length)]
   for (const c of msg.changes) {
@@ -59,6 +65,11 @@ export function decodeSync(bytes: Uint8Array): SyncMessage {
       off += len
     }
     return { type: 'sync-payload', changes }
+  }
+  if (kind === SYNC_SNAPSHOT) {
+    const len = view.getUint32(1, false)
+    if (5 + len > bytes.length) throw new Error('truncated sync-snapshot')
+    return { type: 'sync-snapshot', savedDoc: bytes.subarray(5, 5 + len) }
   }
   throw new Error(`unknown sync message kind: ${kind}`)
 }
