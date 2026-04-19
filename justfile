@@ -31,6 +31,22 @@ typecheck:
 # Run tests + lint + typecheck
 check: test lint typecheck
 
+# Remove build artifacts and caches (keeps node_modules)
+clean:
+    find packages -type d \( -name dist -o -name .vite -o -name .vite-temp -o -name coverage \) -prune -exec rm -rf {} +
+    find packages -name '*.tsbuildinfo' -delete
+    rm -rf coverage
+
+# Strip macOS quarantine bits from installed binaries (fixes SIGKILL on esbuild etc.)
+unquarantine:
+    xattr -cr node_modules
+
+# Nuke node_modules + lockfile and reinstall from scratch
+reinstall:
+    rm -rf node_modules packages/*/node_modules bun.lock
+    bun install
+    just unquarantine
+
 # Start the web dev server
 serve:
     bun run --filter @scratch/web dev
