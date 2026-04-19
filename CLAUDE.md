@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Evergreen guidance for any Claude instance working in this repo. Progress and the current backlog live in `.llm/CURRENT_STATE.md` (untracked, updated as work moves).
+Evergreen guidance for any Claude instance working in this repo. Current state — what's built, what's broken, what's next — lives in [`docs/spec/CURRENT_STATE.md`](./docs/spec/CURRENT_STATE.md). Read that first when picking up the work.
 
 ## What this is
 
@@ -10,9 +10,10 @@ The goal isn't to ship a drawing app — it's to prove the moving parts of the l
 
 Primary references:
 
-- [`README.md`](./README.md) — quick-start, phase status.
+- [`docs/spec/CURRENT_STATE.md`](./docs/spec/CURRENT_STATE.md) — where the project is right now and what's next.
+- [`README.md`](./README.md) — quick-start.
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — evergreen design doc. Update it in place as decisions evolve; the decision log at the bottom is newest-first.
-- [`docs/spec/plan.md`](./docs/spec/plan.md) — the full implementation plan.
+- [`docs/spec/plan.md`](./docs/spec/plan.md) — the original phased master plan.
 - [`docs/spec/research.md`](./docs/spec/research.md) — the original CRDT-migration research that motivates the whole project.
 
 Project-scoped feedback memories live at `~/.claude/projects/-Users-tednaleid-Library-CloudStorage-Dropbox-code-scratch-localfirsttest/memory/MEMORY.md`.
@@ -23,9 +24,9 @@ Project-scoped feedback memories live at `~/.claude/projects/-Users-tednaleid-Li
 - **`just check` must be green before every commit.** That's tests + lint + typecheck.
 - **Red/green TDD.** Behavioural tests start failing. This is especially important for the CRDT merge semantics and anything under `packages/core`.
 - **Class and type names must not contain "Limn".** This is a separate project from Limn even if findings may eventually inform it. Domain types are `Scratch*` (schema: `ScratchDoc`). Referring to Limn as external context is fine.
-- **Core has zero browser dependencies.** `packages/core` intentionally excludes DOM lib from its tsconfig; browser APIs (`CryptoKey`, `WebSocket`, IndexedDB) are reached through duck-typed ports (`SubtleLike`, `WebSocketLike`). Every IO boundary goes through a port interface with an in-memory test double used by core tests. Don't "fix" type errors by adding `"lib": ["DOM"]` to core — that's the wrong direction.
+- **Core has zero browser dependencies.** `packages/core` intentionally excludes DOM lib from its tsconfig. Every IO boundary is reached through a port (`CryptoProvider`, `NetworkTransport`, `DocumentStorage`, `Presence`, `Clock`, `IdGenerator`) with an in-memory test double used by core tests. Where a port impl needs to talk to a browser API directly, use a duck-typed shape (`SubtleLike` in `web-crypto-provider.ts`, `WebSocketLike` in `encrypted-transport.ts`) rather than referencing `CryptoKey` / `WebSocket` by name. Don't "fix" type errors by adding `"lib": ["DOM"]` to core — that's the wrong direction.
 - **Agents are a first-class user of this repo.** The `packages/cli` driver exists so agents (and shell scripts) can drive the real `Editor` stack without a browser. New features should land with CLI support alongside any UI wiring — the grammar of commands mirrors Editor methods, output is NDJSON.
-- **Never delete user work silently.** When Phase 3+ sync code decides between merging and replacing doc state, err on the side of preserving local edits (that's why `replaceFromBytes` is gated on "fresh" doc and why incremental deltas are used whenever possible).
+- **Never delete user work silently.** When sync code decides between merging and replacing doc state, err on the side of preserving local edits (that's why `replaceFromBytes` is gated on a "fresh" doc — defined as "no strokes drawn yet" — and why incremental deltas are preferred whenever both sides share history).
 - **Commit only when asked.** Default to not committing until the user says "commit". When creating a commit, always use a HEREDOC for the message; never use `--no-verify`; never use command substitution in the message.
 
 ## Watch-outs and known quirks
@@ -36,7 +37,7 @@ Reading this before changing something saves a debugging cycle.
 - **Core's tsconfig is DOM-free on purpose.** If you touch `packages/core/src/sync/*`, keep using the duck-typed shapes (`SubtleLike`, `WebSocketLike`) rather than referencing `CryptoKey` or `WebSocket` by name. Browser-adapter packages (`web`, `cli`) are where those names resolve.
 - **Automerge v2.x `view(doc, heads)` does not throw on unknown heads** — it returns a doc-like value. `Editor.knowsHeads` therefore checks the hash set explicitly rather than relying on `view` for validation. Don't regress to a `try { view }` pattern.
 - **Two independently-initialised Automerge docs cannot merge losslessly.** Each has its own init change that assigns `d.strokes = {}`, and merge picks one map and drops the other's entries. This is why `SyncEngine` uses `replaceFromBytes` (which loads the bytes as the doc while preserving our actor id) rather than `importBytes` (which merges) when a fresh peer receives a snapshot. If you touch `Editor.importBytes` / `replaceFromBytes`, keep this invariant.
-- **`bun add --filter @scratch/<pkg>` doesn't work.** To add a dep to a workspace package, edit that package's `package.json` and run `just install`. Ditto for `bun run --filter` — stdin doesn't always pipe to the child, which is why the `cli` and `relay-dev` recipes run scripts directly via `bun run packages/<name>/src/main.ts`.
+- **`bun add --filter @scratch/<pkg>` doesn't work.** To add a dep to a workspace package, edit that package's `package.json` and run `just install`. `bun run --filter` is similarly flaky — stdin doesn't always pipe to the child, which is why the `cli` recipe invokes the script directly (`bun run packages/cli/src/main.ts {{ARGS}}`) instead of going through `--filter`.
 - **`Automerge.change` emits at `time: 0` if you don't pass one.** Every mutation in `Editor` goes through `this.changeOpts(message)` which supplies `{ message, time: this.clock.now() }`. Don't add a new `Automerge.change` call without the helper.
 - **Vitest runs its workers under Node, not Bun.** Anything that relies on `Bun.serve`, `Bun.*` globals, or Bun-only APIs won't be testable under `just test`. The relay used to be `Bun.serve`-based and was rewritten on `node:http` + `ws` for this reason.
 - **Don't bypass the justfile to debug.** If a command is interesting enough to run by hand, add it to the justfile. Ad-hoc `bunx vitest` / `SYNC_DEBUG=1 …` / `xattr -cr …` invocations are a smell.
