@@ -107,6 +107,11 @@ cli *ARGS:
 cli-demo:
     bun run --filter @scratch/cli demo
 
+# End-to-end smoke test: boots an ephemeral relay, spawns two CLIs, has them
+# join the same room, and asserts a stroke from one shows up at the other.
+smoke-cli:
+    bun run scripts/smoke-cli.ts
+
 # Run Playwright e2e tests (boots relay + web server)
 e2e:
     bun run --filter @scratch/web e2e
