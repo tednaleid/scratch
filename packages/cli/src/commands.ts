@@ -1,11 +1,17 @@
 import type { Editor } from '@scratch/core'
 import type { NdjsonOut } from './output.js'
 
+export type JoinResult =
+  | { ok: true; roomId: string; peerId: string; url: string }
+  | { ok: false; msg: string }
+
 export type CommandContext = {
   editor: Editor
   out: NdjsonOut
   save: () => Promise<void>
   onQuit: () => void
+  connectRoom: (url: string) => Promise<JoinResult>
+  isInRoom: () => boolean
 }
 
 export async function dispatch(line: string, ctx: CommandContext): Promise<void> {
@@ -143,6 +149,21 @@ export async function dispatch(line: string, ctx: CommandContext): Promise<void>
       case 'save': {
         await ctx.save()
         return out.ok(c)
+      }
+      case 'join': {
+        const url = rest[0]
+        if (!url) return out.error(c, 'usage: join <share-url>')
+        if (ctx.isInRoom()) return out.error(c, 'already in a room')
+        const res = await ctx.connectRoom(url)
+        if (res.ok) {
+          return out.emit({
+            t: 'joined',
+            peerId: res.peerId,
+            roomId: res.roomId,
+            url: res.url,
+          })
+        }
+        return out.emit({ t: 'join-error', msg: res.msg })
       }
       case 'quit':
       case 'exit': {

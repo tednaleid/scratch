@@ -3,12 +3,22 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { WebSocket as WsClient } from 'ws'
 import { FileStorage } from './adapters/file-storage.js'
 import { NodeIdGenerator } from './ids.js'
 import { NdjsonOut } from './output.js'
-import { dispatch } from './commands.js'
+import { dispatch, type JoinResult } from './commands.js'
 import { openSession } from './session.js'
-import { InMemoryStorage } from '@scratch/core'
+import {
+  EncryptedWebSocketTransport,
+  InMemoryStorage,
+  parseShareUrl,
+  SyncEngine,
+  WebCryptoProvider,
+  type WebSocketLike,
+} from '@scratch/core'
+
+const RELAY_URL = process.env.SCRATCH_RELAY_URL ?? 'ws://localhost:8787'
 
 type Args = {
   docId: string
@@ -114,6 +124,37 @@ async function main(): Promise<void> {
     strokes: Object.keys(session.editor.snapshot().strokes).length,
   })
 
+  const room: { engine: SyncEngine | null } = { engine: null }
+  const connectRoom = async (url: string): Promise<JoinResult> => {
+    const cap = parseShareUrl(url)
+    if (!cap) return { ok: false, msg: 'invalid share URL' }
+    try {
+      const cryptoP = new WebCryptoProvider()
+      const keyHandle = await cryptoP.importKey(cap.keyBytes)
+      const transport = new EncryptedWebSocketTransport({
+        serverUrl: RELAY_URL,
+        roomId: cap.roomId,
+        keyHandle,
+        crypto: cryptoP,
+        webSocketFactory: (u) => {
+          const ws = new WsClient(u) as unknown as WebSocketLike
+          ;(ws as { binaryType?: unknown }).binaryType = 'arraybuffer'
+          return ws
+        },
+      })
+      const engine = new SyncEngine({
+        editor: session.editor,
+        transport,
+        roomId: cap.roomId,
+      })
+      await engine.start()
+      room.engine = engine
+      return { ok: true, roomId: cap.roomId, peerId, url }
+    } catch (err) {
+      return { ok: false, msg: (err as Error).message }
+    }
+  }
+
   let quitting = false
   const rl = createInterface({ input: process.stdin })
   for await (const line of rl) {
@@ -123,10 +164,13 @@ async function main(): Promise<void> {
       out,
       save: session.save,
       onQuit: () => { quitting = true },
+      connectRoom,
+      isInRoom: () => room.engine !== null,
     })
     if (quitting) break
   }
 
+  if (room.engine) await room.engine.stop()
   await session.save()
 }
 

@@ -8,6 +8,10 @@
     "demo": "echo 'CLI demo not set up yet — Phase 3.5.' && exit 0"
   },
   "dependencies": {
-    "@scratch/core": "workspace:*"
+    "@scratch/core": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
   }
 }

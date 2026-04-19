@@ -5,7 +5,14 @@ import { dispatch } from './commands.js'
 import { NdjsonOut } from './output.js'
 import { NodeIdGenerator } from './ids.js'
 
-function makeHarness() {
+type JoinResult =
+  | { ok: true; roomId: string; peerId: string; url: string }
+  | { ok: false; msg: string }
+
+function makeHarness(opts: {
+  connectRoom?: (url: string) => Promise<JoinResult>
+  isInRoom?: () => boolean
+} = {}) {
   const events: Record<string, unknown>[] = []
   const stream = new Writable({
     write(chunk, _enc, cb) {
@@ -30,6 +37,8 @@ function makeHarness() {
         out,
         save: async () => {},
         onQuit: () => {},
+        connectRoom: opts.connectRoom ?? (async () => ({ ok: false, msg: 'no connector' })),
+        isInRoom: opts.isInRoom ?? (() => false),
       }),
     editor,
   }
@@ -113,5 +122,43 @@ describe('CLI command dispatch', () => {
     await h.run('# this is a comment')
     await h.run('')
     expect(h.events).toHaveLength(0)
+  })
+
+  it('join <url> emits {t:"joined"} when connectRoom succeeds', async () => {
+    const h = makeHarness({
+      connectRoom: async (url) => ({ ok: true, roomId: 'rm123', peerId: 'alice', url }),
+    })
+    await h.run('join https://example.com/#id=rm123&key=AAAA')
+    const joined = h.events.find((e) => e.t === 'joined')
+    expect(joined).toMatchObject({
+      t: 'joined',
+      roomId: 'rm123',
+      peerId: 'alice',
+      url: 'https://example.com/#id=rm123&key=AAAA',
+    })
+  })
+
+  it('join <url> emits {t:"join-error"} when connectRoom fails', async () => {
+    const h = makeHarness({
+      connectRoom: async () => ({ ok: false, msg: 'invalid share URL' }),
+    })
+    await h.run('join garbage')
+    const err = h.events.find((e) => e.t === 'join-error')
+    expect(err).toMatchObject({ t: 'join-error', msg: 'invalid share URL' })
+  })
+
+  it('join with no URL emits an error', async () => {
+    const h = makeHarness()
+    await h.run('join')
+    const errs = h.events.filter((e) => e.t === 'error' && e.cmd === 'join')
+    expect(errs).toHaveLength(1)
+  })
+
+  it('join refuses when already in a room', async () => {
+    const h = makeHarness({ isInRoom: () => true })
+    await h.run('join https://example.com/#id=rm&key=AAAA')
+    const errs = h.events.filter((e) => e.t === 'error' && e.cmd === 'join')
+    expect(errs).toHaveLength(1)
+    expect(errs[0]?.msg).toMatch(/already/)
   })
 })
