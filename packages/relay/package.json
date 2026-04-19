@@ -6,5 +6,11 @@
   "scripts": {
     "start": "bun run src/server.ts",
     "dev": "bun --hot run src/server.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
   }
 }
