@@ -6,6 +6,11 @@ export type SyncStatusProps = {
   transientMessage?: string
 }
 
+// Clickable connection chip. While the engine is in any state other than
+// 'closed' a click stops it (manual disconnect — useful for simulating
+// partitions in two-window collaboration without bouncing the relay). While
+// 'closed', a click re-starts it. Transient messages (e.g., "Sharing…")
+// override the label and disable the click action while they're showing.
 export function SyncStatus({ syncEngine, transientMessage }: SyncStatusProps) {
   const [state, setState] = useState<TransportState | null>(
     syncEngine ? syncEngine.state() : null,
@@ -19,15 +24,35 @@ export function SyncStatus({ syncEngine, transientMessage }: SyncStatusProps) {
 
   if (!syncEngine) return null
 
-  const display = transientMessage ?? describe(state)
-
   const isTransient = transientMessage != null
+  const label = transientMessage ?? describe(state)
+  const action: 'disconnect' | 'reconnect' | null = isTransient
+    ? null
+    : state === 'closed'
+    ? 'reconnect'
+    : 'disconnect'
+  const tooltip = action === 'disconnect'
+    ? `${describe(state)} — click to disconnect`
+    : action === 'reconnect'
+    ? 'Disconnected — click to reconnect'
+    : describe(state)
+
+  const onClick = (): void => {
+    if (action === 'disconnect') void syncEngine.stop()
+    else if (action === 'reconnect') void syncEngine.start()
+  }
 
   return (
-    <div style={chipStyle(isTransient)} title={describe(state)}>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={action === null}
+      title={tooltip}
+      style={chipStyle(isTransient, action)}
+    >
       <span style={dotStyle(state, isTransient)} />
-      <span>{display}</span>
-    </div>
+      <span>{label}</span>
+    </button>
   )
 }
 
@@ -35,7 +60,7 @@ function describe(s: TransportState | null): string {
   switch (s) {
     case 'connected': return 'Connected'
     case 'connecting': return 'Connecting…'
-    case 'offline': return 'Offline'
+    case 'offline': return 'Reconnecting…'
     case 'closed': return 'Disconnected'
     default: return 'Disconnected'
   }
@@ -45,13 +70,16 @@ function dotColor(s: TransportState | null): string {
   switch (s) {
     case 'connected': return '#2ecc71'
     case 'connecting': return '#f39c12'
-    case 'offline': return '#95a5a6'
+    case 'offline': return '#f39c12'
     case 'closed': return '#95a5a6'
     default: return '#95a5a6'
   }
 }
 
-function chipStyle(transient: boolean): CSSProperties {
+function chipStyle(
+  transient: boolean,
+  action: 'disconnect' | 'reconnect' | null,
+): CSSProperties {
   return {
     display: 'inline-flex',
     alignItems: 'center',
@@ -63,6 +91,8 @@ function chipStyle(transient: boolean): CSSProperties {
     color: '#222',
     fontSize: 13,
     userSelect: 'none',
+    cursor: action ? 'pointer' : 'default',
+    font: 'inherit',
   }
 }
 
