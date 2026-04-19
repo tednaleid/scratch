@@ -41,13 +41,14 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
         width: canvas.width,
         height: canvas.height,
         selection: editor.selected(),
+        showResizeHandle: toolRef.current === 'select',
       })
     }
 
     paint()
     const unsubscribe = editor.onChange(paint)
     return () => { unsubscribe() }
-  }, [editor])
+  }, [editor, tool])
 
   // Canvas sizing — match device pixel ratio.
   useEffect(() => {

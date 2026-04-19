@@ -1,16 +1,24 @@
 import type { ScratchDoc, Stroke } from '@scratch/core'
 import { localCenter, worldBbox } from '@scratch/core'
 
+export type RenderOptions = {
+  width: number
+  height: number
+  selection: string | null
+  showResizeHandle: boolean
+}
+
 export function renderDoc(
   ctx: CanvasRenderingContext2D,
   doc: ScratchDoc,
-  options: { width: number; height: number; selection: string | null },
+  options: RenderOptions,
 ): void {
   ctx.clearRect(0, 0, options.width, options.height)
   for (const id of doc.strokeOrder) {
     const stroke = doc.strokes[id]
     if (!stroke) continue
-    drawStroke(ctx, stroke, options.selection === id)
+    const isSelected = options.selection === id
+    drawStroke(ctx, stroke, isSelected, isSelected && options.showResizeHandle)
   }
 }
 
@@ -18,6 +26,7 @@ function drawStroke(
   ctx: CanvasRenderingContext2D,
   stroke: Stroke,
   isSelected: boolean,
+  showResizeHandle: boolean,
 ): void {
   if (stroke.points.length === 0) return
   const { cx, cy } = localCenter(stroke)
@@ -52,10 +61,14 @@ function drawStroke(
 
   ctx.restore()
 
-  if (isSelected) drawSelectionHighlight(ctx, stroke)
+  if (isSelected) drawSelectionHighlight(ctx, stroke, showResizeHandle)
 }
 
-function drawSelectionHighlight(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
+function drawSelectionHighlight(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  showResizeHandle: boolean,
+): void {
   const bbox = worldBbox(stroke)
   if (!bbox) return
   ctx.save()
@@ -69,8 +82,9 @@ function drawSelectionHighlight(ctx: CanvasRenderingContext2D, stroke: Stroke): 
     bbox.maxY - bbox.minY + 8,
   )
   ctx.setLineDash([])
-  // Corner handle for uniform resize.
-  ctx.fillStyle = '#2b8aff'
-  ctx.fillRect(bbox.maxX + 2, bbox.maxY + 2, 6, 6)
+  if (showResizeHandle) {
+    ctx.fillStyle = '#2b8aff'
+    ctx.fillRect(bbox.maxX + 2, bbox.maxY + 2, 6, 6)
+  }
   ctx.restore()
 }
