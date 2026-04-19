@@ -25,6 +25,7 @@ export class SyncEngine {
   private unsubscribeEditor: (() => void) | null = null
   private stateValue: TransportState = 'closed'
   private hasAnnouncedSnapshot = false
+  private stateListeners = new Set<(s: TransportState) => void>()
 
   constructor(private readonly opts: SyncEngineOptions) {}
 
@@ -33,6 +34,7 @@ export class SyncEngine {
     await transport.connect(roomId, {
       onState: (s) => {
         this.stateValue = s
+        for (const cb of this.stateListeners) cb(s)
         if (s === 'connected') this.sendSyncRequest()
       },
       onFrame: (frame) => { void this.onFrame(frame) },
@@ -74,6 +76,11 @@ export class SyncEngine {
 
   state(): TransportState {
     return this.stateValue
+  }
+
+  onStateChange(cb: (s: TransportState) => void): () => void {
+    this.stateListeners.add(cb)
+    return () => { this.stateListeners.delete(cb) }
   }
 
   private transport(): NetworkTransport {
