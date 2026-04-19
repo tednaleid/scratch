@@ -4,7 +4,12 @@ import type {
   TransportListener,
   TransportState,
 } from '../ports/transport.js'
-import { FRAME_KIND_PRESENCE, FRAME_KIND_SYNC } from './protocol.js'
+
+// Kind byte inside the AES-GCM envelope that multiplexes sync frames (handled
+// by SyncEngine via listener.onFrame) from presence frames (cursor updates;
+// handled by opts.onPresenceFrame).
+const FRAME_KIND_SYNC = 0x01
+const FRAME_KIND_PRESENCE = 0x02
 
 // Browser-shaped WebSocket. The `ws` package client in Node implements a
 // similar surface but its addEventListener wrappers don't always fire for
@@ -92,10 +97,15 @@ export class EncryptedWebSocketTransport implements NetworkTransport {
     framed[0] = kind
     framed.set(plaintext, 1)
     const ciphertext = await this.opts.crypto.encrypt(this.opts.keyHandle, iv, framed)
+    // Re-check after the await — disconnect() may have closed the socket
+    // while encrypt was in flight. Dropping the frame is the right behaviour
+    // (we're closed), but we must not throw on `this.ws.send` with null.
+    const ws = this.ws
+    if (!ws || ws.readyState !== OPEN) return
     const out = new Uint8Array(iv.length + ciphertext.length)
     out.set(iv, 0)
     out.set(ciphertext, iv.length)
-    this.ws.send(out)
+    ws.send(out)
   }
 
   private async handleIncoming(bytes: Uint8Array): Promise<void> {

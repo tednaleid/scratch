@@ -1,6 +1,20 @@
+import type { PeerId } from '../document/schema.js'
 import type { Editor } from '../editor/editor.js'
 import type { NetworkTransport, TransportState } from '../ports/transport.js'
-import { decodeSync, encodeSync } from './protocol.js'
+import {
+  consume,
+  initPeerState,
+  produce,
+  type AmSyncState,
+} from './automerge-sync.js'
+import {
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+  type HelloFrame,
+  type SnapshotFrame,
+  type SyncFrame,
+} from './sync-frame.js'
 
 export type SyncEngineOptions = {
   editor: Editor
@@ -8,24 +22,38 @@ export type SyncEngineOptions = {
   roomId: string
 }
 
-// Two-peer sync protocol:
-//   - On connect, send a sync-request with our current heads.
-//   - On receiving a sync-request, if we have non-fresh state and the
-//     remote's heads aren't in our history, reply with a sync-snapshot.
-//     If we share history, reply with the incremental changes since their
-//     heads. If we're fresh, stay silent.
-//   - On a local edit: the FIRST broadcast from an otherwise-fresh peer is
-//     always a sync-snapshot (so the remote can adopt our init chain);
-//     subsequent broadcasts are incremental sync-payload frames.
-//   - On receiving a sync-snapshot, only adopt it if our doc is still fresh
-//     (hasn't begun local editing); otherwise ignore.
+// Sync state machine driven by Automerge's per-peer bloom-filter sync, with a
+// snapshot handoff as the fresh-joiner bootstrap (the "two independently-init'd
+// docs can't merge losslessly" invariant in CLAUDE.md means bloom sync alone
+// isn't enough — a truly-fresh peer must adopt the room's init chain before
+// running bloom exchange).
 //
-// "Fresh" means we only have our init change (changes.length === 1).
+// Lifecycle:
+//   - Transport reaches 'connected' → broadcast a hello frame carrying our
+//     peerId and whether we're fresh.
+//   - Receive hello(remote, fresh=true) and we're non-fresh → broadcast a
+//     snapshot. The fresh peer will adoptFromBytes and continue with bloom.
+//   - Receive hello(remote, fresh=false) and we're non-fresh → kick off a
+//     bloom sync round with that peer.
+//   - Receive a sync frame → consume, adopt the resulting doc, then kick off
+//     another round with the sender in case we have more to share.
+//   - Receive a snapshot and we're fresh → replaceFromBytes, mark that we've
+//     announced content (so the first-local-change branch doesn't re-broadcast
+//     the same snapshot), reset every peer state, kick off every peer so the
+//     bloom exchange picks up from the newly-adopted heads.
+//   - On local change (fresh → non-fresh) → broadcast a snapshot (one-shot) so
+//     any fresh peer can adopt. After that, kick off bloom for each peer.
+//   - Self-echo guard: drop any frame whose senderPeerId matches our own.
+//
+// peerStates grows unbounded over a session — there's no presence signal from
+// the content-blind relay to prune on. Acceptable for the spike; revisit when
+// presence-based eviction lands alongside item #2 of the Phase 5 backlog.
 export class SyncEngine {
   private unsubscribeEditor: (() => void) | null = null
   private stateValue: TransportState = 'closed'
-  private hasAnnouncedSnapshot = false
-  private stateListeners = new Set<(s: TransportState) => void>()
+  private hasAnnouncedContent = false
+  private readonly peerStates = new Map<PeerId, AmSyncState>()
+  private readonly stateListeners = new Set<(s: TransportState) => void>()
 
   constructor(private readonly opts: SyncEngineOptions) {}
 
@@ -35,37 +63,17 @@ export class SyncEngine {
       onState: (s) => {
         this.stateValue = s
         for (const cb of this.stateListeners) cb(s)
-        if (s === 'connected') this.sendSyncRequest()
+        if (s === 'connected') this.sendHello()
       },
-      onFrame: (frame) => { void this.onFrame(frame) },
+      onFrame: (frame) => {
+        void this.onFrame(frame)
+      },
     })
 
     this.unsubscribeEditor = editor.onChange(({ source }) => {
       if (source !== 'local') return
       this.broadcastLocalChange()
     })
-  }
-
-  private broadcastLocalChange(): void {
-    const editor = this.opts.editor
-    const all = editor.getChanges()
-    if (this.isFresh()) return // identity-only or empty doc — nothing worth sharing
-
-    // First time we go beyond fresh: announce our whole doc as a snapshot
-    // so any peer that hasn't seen us yet can adopt it.
-    if (!this.hasAnnouncedSnapshot) {
-      this.hasAnnouncedSnapshot = true
-      void this.transport().send(
-        encodeSync({ type: 'sync-snapshot', savedDoc: editor.exportBytes() }),
-      )
-      return
-    }
-
-    // Incremental: send the delta since the previous change.
-    const prevHash = all[all.length - 2]?.hash
-    const changes = editor.changesSinceHeads(prevHash ? [prevHash] : [])
-    if (changes.length === 0) return
-    void this.transport().send(encodeSync({ type: 'sync-payload', changes }))
   }
 
   async stop(): Promise<void> {
@@ -80,67 +88,141 @@ export class SyncEngine {
 
   onStateChange(cb: (s: TransportState) => void): () => void {
     this.stateListeners.add(cb)
-    return () => { this.stateListeners.delete(cb) }
+    return () => {
+      this.stateListeners.delete(cb)
+    }
   }
+
+  // ─── Frame dispatch ──────────────────────────────────────────────────────
+
+  private async onFrame(bytes: Uint8Array): Promise<void> {
+    let frame: Frame
+    try {
+      frame = decodeFrame(bytes)
+    } catch {
+      return
+    }
+    if (frame.senderPeerId === this.opts.editor.peerId) return
+    switch (frame.kind) {
+      case 'hello':
+        this.onHello(frame)
+        return
+      case 'sync':
+        this.onSync(frame)
+        return
+      case 'snapshot':
+        this.onSnapshot(frame)
+        return
+    }
+  }
+
+  private onHello(f: HelloFrame): void {
+    // A hello is the peer's "I just (re)connected" signal. Reset our per-peer
+    // state so the bloom exchange starts from scratch — otherwise a peer that
+    // disconnected and drew offline won't propagate its new changes, because
+    // our state still thinks we're caught up with their pre-disconnect heads.
+    this.peerStates.set(f.senderPeerId, initPeerState())
+    if (f.fresh && !this.isFresh()) {
+      this.broadcastSnapshot()
+      return
+    }
+    this.kickOff(f.senderPeerId)
+  }
+
+  private onSync(f: SyncFrame): void {
+    const state = this.ensurePeerState(f.senderPeerId)
+    const { doc, state: next } = consume(this.opts.editor.snapshot(), state, f.message)
+    this.opts.editor.adoptSyncedDoc(doc)
+    this.peerStates.set(f.senderPeerId, next)
+    this.kickOff(f.senderPeerId)
+  }
+
+  private onSnapshot(f: SnapshotFrame): void {
+    if (!this.isFresh()) return
+    this.opts.editor.replaceFromBytes(f.savedDoc)
+    this.hasAnnouncedContent = true
+    for (const pid of this.peerStates.keys()) {
+      this.peerStates.set(pid, initPeerState())
+    }
+    this.ensurePeerState(f.senderPeerId)
+    this.kickOffAllPeers()
+  }
+
+  // ─── Local change ────────────────────────────────────────────────────────
+
+  private broadcastLocalChange(): void {
+    if (this.isFresh()) return
+    if (!this.hasAnnouncedContent) {
+      this.hasAnnouncedContent = true
+      this.broadcastSnapshot()
+      for (const pid of this.peerStates.keys()) {
+        this.peerStates.set(pid, initPeerState())
+      }
+      return
+    }
+    this.kickOffAllPeers()
+  }
+
+  // ─── Senders ─────────────────────────────────────────────────────────────
+
+  private sendHello(): void {
+    void this.transport().send(
+      encodeFrame({
+        kind: 'hello',
+        senderPeerId: this.opts.editor.peerId,
+        fresh: this.isFresh(),
+      }),
+    )
+  }
+
+  private broadcastSnapshot(): void {
+    void this.transport().send(
+      encodeFrame({
+        kind: 'snapshot',
+        senderPeerId: this.opts.editor.peerId,
+        savedDoc: this.opts.editor.exportBytes(),
+      }),
+    )
+  }
+
+  private kickOff(peerId: PeerId): void {
+    if (this.isFresh()) return
+    const state = this.ensurePeerState(peerId)
+    const { state: next, message } = produce(this.opts.editor.snapshot(), state)
+    this.peerStates.set(peerId, next)
+    if (message) {
+      void this.transport().send(
+        encodeFrame({
+          kind: 'sync',
+          senderPeerId: this.opts.editor.peerId,
+          message,
+        }),
+      )
+    }
+  }
+
+  private kickOffAllPeers(): void {
+    for (const peerId of this.peerStates.keys()) this.kickOff(peerId)
+  }
+
+  private ensurePeerState(peerId: PeerId): AmSyncState {
+    let existing = this.peerStates.get(peerId)
+    if (!existing) {
+      existing = initPeerState()
+      this.peerStates.set(peerId, existing)
+    }
+    return existing
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────
 
   private transport(): NetworkTransport {
     return this.opts.transport
   }
 
-  private sendSyncRequest(): void {
-    const heads = this.opts.editor.getHeads()
-    void this.transport().send(encodeSync({ type: 'sync-request', heads }))
-  }
-
-  private async onFrame(bytes: Uint8Array): Promise<void> {
-    const msg = decodeSync(bytes)
-    const ed = this.opts.editor
-
-    if (msg.type === 'sync-request') {
-      if (ed.knowsHeads(msg.heads)) {
-        const changes = ed.changesSinceHeads(msg.heads)
-        if (changes.length > 0) {
-          void this.transport().send(encodeSync({ type: 'sync-payload', changes }))
-        }
-        return
-      }
-      // Remote has heads we don't know. Respond with a snapshot only if we
-      // actually have state to share; otherwise two fresh peers would
-      // mutually clobber each other's empty init chains.
-      if (!this.isFresh()) {
-        void this.transport().send(
-          encodeSync({ type: 'sync-snapshot', savedDoc: ed.exportBytes() }),
-        )
-        this.hasAnnouncedSnapshot = true
-      }
-      return
-    }
-
-    if (msg.type === 'sync-snapshot') {
-      // Only adopt if our doc is still fresh (no local edits yet).
-      if (this.isFresh()) {
-        ed.replaceFromBytes(msg.savedDoc)
-        this.hasAnnouncedSnapshot = true
-      }
-      return
-    }
-    // sync-payload: incremental. If dependencies are missing, the wasm
-    // Automerge throws; fall back to asking for a snapshot (and only if we
-    // haven't started editing ourselves).
-    try {
-      ed.applyIncomingChanges(msg.changes)
-    } catch {
-      if (this.isFresh()) {
-        void this.transport().send(
-          encodeSync({ type: 'sync-request', heads: ed.getHeads() }),
-        )
-      }
-    }
-  }
-
-  // "Fresh" = we have no drawn content yet. Peer-identity changes
-  // (set-user-color, set-user-name) don't count — they're metadata that can
-  // be re-applied after we adopt a remote snapshot, so losing them is fine.
+  // "Fresh" = no drawn content yet. Peer-identity changes (set-user-color,
+  // set-user-name) don't count — they're metadata that can be re-applied after
+  // adopting a remote snapshot, so losing them on adoption is fine.
   private isFresh(): boolean {
     return Object.keys(this.opts.editor.snapshot().strokes).length === 0
   }

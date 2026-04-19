@@ -82,7 +82,7 @@ export class Editor {
     return new Editor(options, doc)
   }
 
-  snapshot(): ScratchDoc {
+  snapshot(): Automerge.Doc<ScratchDoc> {
     return this.doc
   }
 
@@ -139,6 +139,14 @@ export class Editor {
     if (changes.length === 0) return
     const [next] = Automerge.applyChanges(this.doc, changes)
     this.doc = next
+    this.emit('remote')
+  }
+
+  // Swap in a doc produced by Automerge.receiveSyncMessage. Unlike
+  // replaceFromBytes, this preserves our actor id implicitly (the returned doc
+  // is a continuation of our existing doc with new changes merged in).
+  adoptSyncedDoc(doc: Automerge.Doc<ScratchDoc>): void {
+    this.doc = doc
     this.emit('remote')
   }
 

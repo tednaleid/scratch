@@ -7,7 +7,7 @@ import type {
   TransportListener,
   TransportState,
 } from '../ports/transport.js'
-import { encodeSync } from './protocol.js'
+import { decodeFrame, encodeFrame } from './sync-frame.js'
 import { SyncEngine } from './sync-engine.js'
 
 class FakeTransport implements NetworkTransport {
@@ -41,16 +41,58 @@ class FakeTransport implements NetworkTransport {
   }
 }
 
-function makeEngine(): { engine: SyncEngine; transport: FakeTransport } {
+function makeEngine(peerId = 'peer-a'): {
+  engine: SyncEngine
+  transport: FakeTransport
+  editor: Editor
+} {
   const editor = Editor.create({
-    peerId: 'peer-a',
+    peerId,
     clock: new FakeClock(),
-    ids: new SeededIdGenerator('a'),
+    ids: new SeededIdGenerator(peerId),
   })
   const transport = new FakeTransport()
   const engine = new SyncEngine({ editor, transport, roomId: 'r' })
-  return { engine, transport }
+  return { engine, transport, editor }
 }
+
+describe('SyncEngine hello', () => {
+  it('sends a hello frame on connect carrying our peerId and fresh bit', async () => {
+    const { engine, transport } = makeEngine('peer-a')
+    await engine.start()
+    transport.drive('connected')
+
+    expect(transport.sent.length).toBe(1)
+    const decoded = decodeFrame(transport.sent[0]!)
+    expect(decoded).toEqual({
+      kind: 'hello',
+      senderPeerId: 'peer-a',
+      fresh: true,
+    })
+  })
+
+  it('replies with a snapshot when a non-fresh engine receives hello(fresh=true)', async () => {
+    const { engine, transport, editor } = makeEngine('peer-a')
+    // Make ourselves non-fresh by drawing a stroke locally.
+    editor.startStroke({ color: '#f00', width: 2 })
+    editor.appendPoint({ x: 0, y: 0 })
+    editor.endStroke()
+
+    await engine.start()
+    transport.drive('connected')
+    // Clear the hello + first-local-change-snapshot broadcasts from setup.
+    transport.sent.length = 0
+
+    transport.deliver(
+      encodeFrame({ kind: 'hello', senderPeerId: 'peer-b', fresh: true }),
+    )
+
+    const frames = transport.sent.map((b) => decodeFrame(b))
+    const snapshots = frames.filter((f) => f.kind === 'snapshot')
+    expect(snapshots.length).toBe(1)
+    expect(snapshots[0]!.senderPeerId).toBe('peer-a')
+  })
+})
 
 describe('SyncEngine freshness', () => {
   it('adopts a snapshot when our only changes are peer-identity (no strokes)', async () => {
@@ -58,7 +100,7 @@ describe('SyncEngine freshness', () => {
     // snapshot" bug. A peer that has only identity changes (set-user-color,
     // set-user-name) should still be treated as "fresh" for the purpose of
     // adopting a sync-snapshot — those changes are metadata, not content.
-    const { engine, transport } = makeEngine()
+    const { engine, transport, editor } = makeEngine('peer-a')
     // Build a snapshot from a different editor that has actual stroke content.
     const sender = Editor.create({
       peerId: 'sender',
@@ -73,16 +115,18 @@ describe('SyncEngine freshness', () => {
 
     // Joining peer applies its own identity *before* sync runs.
     // (This is what packages/web/src/bootstrap.ts does for a fresh joiner.)
-    const editor = engine['opts'].editor
     editor.setUserColor('#abc123')
     expect(editor.getChanges().length).toBeGreaterThan(1)
 
     await engine.start()
     transport.deliver(
-      encodeSync({ type: 'sync-snapshot', savedDoc: snapshotBytes }),
+      encodeFrame({
+        kind: 'snapshot',
+        senderPeerId: 'sender',
+        savedDoc: snapshotBytes,
+      }),
     )
 
-    // Snapshot adopted: the sender's stroke is now in our doc.
     expect(Object.keys(editor.snapshot().strokes).length).toBe(1)
   })
 })

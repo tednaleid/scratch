@@ -54,16 +54,6 @@ export {
   type WebSocketLike,
 } from './sync/encrypted-transport.js'
 export { SyncEngine } from './sync/sync-engine.js'
-export {
-  FRAME_KIND_PRESENCE,
-  FRAME_KIND_SYNC,
-  SYNC_PAYLOAD,
-  SYNC_REQUEST,
-  SYNC_SNAPSHOT,
-  decodeSync,
-  encodeSync,
-  type SyncMessage,
-} from './sync/protocol.js'
 export type {
   Presence,
   PresenceListener,
