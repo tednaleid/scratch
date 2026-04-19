@@ -23,6 +23,7 @@ export type { IdGenerator } from './ports/ids.js'
 export type {
   DocumentStorage,
 } from './ports/storage.js'
+export { InMemoryStorage } from './testing/in-memory-storage.js'
 export type {
   NetworkTransport,
   TransportListener,

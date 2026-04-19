@@ -63,9 +63,9 @@ relay:
 relay-dev:
     bun run --filter @scratch/relay dev
 
-# Run the CLI driver — e.g. `just cli -- --name alice`
+# Run the CLI driver — e.g. `just cli --memory` or pipe commands via stdin
 cli *ARGS:
-    bun run --filter @scratch/cli start -- {{ARGS}}
+    bun run packages/cli/src/main.ts {{ARGS}}
 
 # Run the two-client CLI demo against a running relay
 cli-demo:

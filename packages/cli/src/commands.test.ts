@@ -1,0 +1,117 @@
+import { Writable } from 'node:stream'
+import { describe, expect, it } from 'vitest'
+import { Editor, systemClock } from '@scratch/core'
+import { dispatch } from './commands.js'
+import { NdjsonOut } from './output.js'
+import { NodeIdGenerator } from './ids.js'
+
+function makeHarness() {
+  const events: Record<string, unknown>[] = []
+  const stream = new Writable({
+    write(chunk, _enc, cb) {
+      const text = chunk.toString()
+      for (const line of text.split('\n')) {
+        if (line) events.push(JSON.parse(line))
+      }
+      cb()
+    },
+  })
+  const out = new NdjsonOut(stream)
+  const editor = Editor.create({
+    peerId: 'alice',
+    clock: systemClock,
+    ids: new NodeIdGenerator(),
+  })
+  return {
+    events,
+    run: async (line: string) =>
+      dispatch(line, {
+        editor,
+        out,
+        save: async () => {},
+        onQuit: () => {},
+      }),
+    editor,
+  }
+}
+
+describe('CLI command dispatch', () => {
+  it('start→append→end builds a stroke and acks each command', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #ff0000 3')
+    await h.run('stroke-point 0 0')
+    await h.run('stroke-point 10 10')
+    await h.run('stroke-end')
+
+    const strokeIds = Object.keys(h.editor.snapshot().strokes)
+    expect(strokeIds).toHaveLength(1)
+    expect(h.editor.snapshot().strokes[strokeIds[0]!]!.points).toHaveLength(2)
+
+    const oks = h.events.filter((e) => e.t === 'ok').map((e) => e.cmd)
+    expect(oks).toEqual(['stroke-start', 'stroke-point', 'stroke-point', 'stroke-end'])
+
+    const startEvent = h.events.find((e) => e.cmd === 'stroke-start')
+    expect(startEvent?.id).toBe(strokeIds[0])
+  })
+
+  it('recolor + undo cycles the stroke colour', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #000000 2')
+    await h.run('stroke-end')
+    const id = Object.keys(h.editor.snapshot().strokes)[0]!
+
+    await h.run(`recolor ${id} #ff0000`)
+    expect(h.editor.snapshot().strokes[id]!.color).toBe('#ff0000')
+
+    await h.run('undo')
+    expect(h.editor.snapshot().strokes[id]!.color).toBe('#000000')
+
+    await h.run('redo')
+    expect(h.editor.snapshot().strokes[id]!.color).toBe('#ff0000')
+  })
+
+  it('snapshot emits doc fields', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #000 1')
+    await h.run('stroke-point 5 5')
+    await h.run('stroke-end')
+    await h.run('snapshot')
+
+    const snap = h.events.find((e) => e.t === 'snapshot')
+    expect(snap).toBeDefined()
+    expect(snap?.strokeCount).toBe(1)
+    expect(Array.isArray(snap?.strokeOrder)).toBe(true)
+  })
+
+  it('changes emits decoded metadata only', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #000 1')
+    await h.run('stroke-point 0 0')
+    await h.run('stroke-end')
+    await h.run('changes 3')
+
+    const chs = h.events.find((e) => e.t === 'changes')
+    expect(chs).toBeDefined()
+    const entries = chs?.entries as Array<{ message: string }>
+    // Last two changes are start-stroke + append-point (init is older).
+    expect(entries.slice(-2).map((e) => e.message)).toEqual([
+      'start-stroke',
+      'append-point',
+    ])
+  })
+
+  it('invalid commands emit an error event', async () => {
+    const h = makeHarness()
+    await h.run('floof 1 2 3')
+    await h.run('stroke-start')
+    const errs = h.events.filter((e) => e.t === 'error')
+    expect(errs).toHaveLength(2)
+  })
+
+  it('comments and blank lines are ignored', async () => {
+    const h = makeHarness()
+    await h.run('# this is a comment')
+    await h.run('')
+    expect(h.events).toHaveLength(0)
+  })
+})

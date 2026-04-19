@@ -1,12 +1,10 @@
-import { describe, it, expect } from 'vitest'
-import { CLI_NAME, greet } from './main.js'
+import { describe, expect, it } from 'vitest'
+import { InMemoryStorage } from '@scratch/core'
 
 describe('@scratch/cli wiring', () => {
-  it('exports its name', () => {
-    expect(CLI_NAME).toBe('@scratch/cli')
-  })
-
-  it('greets with both package names', () => {
-    expect(greet()).toBe('@scratch/cli wired to @scratch/core')
+  it('can import @scratch/core and instantiate an in-memory storage', async () => {
+    const storage = new InMemoryStorage()
+    await storage.save('d', new Uint8Array([1, 2, 3]))
+    expect(await storage.load('d')).toEqual(new Uint8Array([1, 2, 3]))
   })
 })
