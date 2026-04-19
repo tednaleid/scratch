@@ -533,6 +533,9 @@ export class Editor {
   }
 
   private emit(source: 'local' | 'remote'): void {
+    if (source === 'remote' && this.selection && !this.doc.strokes[this.selection]) {
+      this.selection = null
+    }
     for (const l of this.listeners) l({ source })
   }
 }

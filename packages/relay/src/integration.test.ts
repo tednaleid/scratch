@@ -116,6 +116,35 @@ describe('end-to-end encrypted sync through the relay', () => {
     await bob.engine.stop()
   })
 
+  it('an erase that empties the doc still propagates to the other peer', async () => {
+    // Regression: SyncEngine used to gate kickOff/broadcastLocalChange on
+    // "currently have zero strokes" instead of "never had content", so erasing
+    // the last stroke flipped us back to the fresh-peer branch and the erase
+    // itself never reached the other side until a follow-up draw nudged it.
+    const cap = generateRoomCapability()
+    const alice = await makePeer('alice', cap.roomId, cap.keyBytes)
+    const bob = await makePeer('bob', cap.roomId, cap.keyBytes)
+    await waitFor(() => alice.transport.state() === 'connected')
+    await waitFor(() => bob.transport.state() === 'connected')
+    await new Promise((r) => setTimeout(r, 50))
+
+    alice.editor.startStroke({ color: '#1a1a1a', width: 3 })
+    alice.editor.appendPoint({ x: 1, y: 1 })
+    alice.editor.appendPoint({ x: 2, y: 2 })
+    alice.editor.endStroke()
+
+    await waitFor(() => Object.keys(bob.editor.snapshot().strokes).length === 1)
+    const strokeId = alice.editor.snapshot().strokeOrder[0]!
+
+    alice.editor.eraseStroke(strokeId)
+    expect(Object.keys(alice.editor.snapshot().strokes)).toHaveLength(0)
+
+    await waitFor(() => Object.keys(bob.editor.snapshot().strokes).length === 0)
+
+    await alice.engine.stop()
+    await bob.engine.stop()
+  })
+
   it('the relay only forwards ciphertext — no plaintext stroke colour leaks', async () => {
     const cap = generateRoomCapability()
     const DISTINCTIVE = '#abadca'

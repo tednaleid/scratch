@@ -231,10 +231,14 @@ export class SyncEngine {
     return this.opts.transport
   }
 
-  // "Fresh" = no drawn content yet. Peer-identity changes (set-user-color,
-  // set-user-name) don't count — they're metadata that can be re-applied after
-  // adopting a remote snapshot, so losing them on adoption is fine.
+  // "Fresh" = we've never had drawn content — the point at which it's still
+  // safe to replace our entire doc with a remote snapshot. Sticky: once we've
+  // announced content (first local draw) or adopted a remote snapshot,
+  // erasing back down to zero strokes does NOT flip us fresh again, because
+  // the erase itself is content that still needs to propagate. Peer-identity
+  // changes (set-user-color, set-user-name) don't count as content.
   private isFresh(): boolean {
+    if (this.hasAnnouncedContent) return false
     return Object.keys(this.opts.editor.snapshot().strokes).length === 0
   }
 }

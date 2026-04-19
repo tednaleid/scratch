@@ -233,6 +233,29 @@ describe('Editor — selection and user info', () => {
     expect(ed.selected()).toBeNull()
   })
 
+  it('deselects when a remote peer erases the selected stroke', () => {
+    // SidePanel surfaces a red "Selected stroke no longer exists." when this
+    // isn't handled. The fix is in the Editor: adopting remote changes that
+    // drop the selected stroke should clear the selection.
+    const alice = makeEditor('alice')
+    const bytes = alice.exportBytes()
+    const bob = Editor.load(
+      { peerId: 'bob', clock: new FakeClock(100), ids: new SeededIdGenerator('bob') },
+      bytes,
+    )
+    const id = alice.startStroke({ color: '#000', width: 1 })
+    alice.endStroke()
+    bob.importBytes(alice.exportBytes())
+    alice.selectStroke(id)
+    expect(alice.selected()).toBe(id)
+
+    bob.eraseStroke(id)
+    alice.importBytes(bob.exportBytes())
+
+    expect(alice.snapshot().strokes[id]).toBeUndefined()
+    expect(alice.selected()).toBeNull()
+  })
+
   it('stores user name and color in the doc', () => {
     const ed = makeEditor()
     ed.setUserName('Alice')
