@@ -65,6 +65,10 @@ describe('partition / reconnect scenarios', () => {
     await relay.stop()
   })
 
+  // Tight reconnect timings keep the test suite snappy — production defaults
+  // (500 ms → 30 s) would make the relay-restart test take seconds per attempt.
+  const fastReconnect = { minDelayMs: 30, maxDelayMs: 100, jitter: 0.1 }
+
   async function connect(
     peerId: string,
     roomId: string,
@@ -83,6 +87,7 @@ describe('partition / reconnect scenarios', () => {
       keyHandle,
       crypto: cryptoP,
       webSocketFactory: wsFactory,
+      reconnect: fastReconnect,
     })
     const engine = new SyncEngine({ editor: ed, transport, roomId })
     await engine.start()
@@ -109,6 +114,7 @@ describe('partition / reconnect scenarios', () => {
       keyHandle,
       crypto: cryptoP,
       webSocketFactory: wsFactory,
+      reconnect: fastReconnect,
     })
     const engine = new SyncEngine({ editor: peer.editor, transport, roomId })
     await engine.start()
@@ -267,9 +273,76 @@ describe('partition / reconnect scenarios', () => {
     await disconnect(bob)
   })
 
-  it.todo('transport auto-reconnects after a brief network blip')
+  it('transport auto-reconnects after a brief network blip', async () => {
+    const cap = generateRoomCapability()
+    const alice = await connect('alice', cap.roomId, cap.keyBytes)
+    const bob = await connect('bob', cap.roomId, cap.keyBytes)
+    await new Promise((r) => setTimeout(r, 100))
 
-  it.todo('relay restart drops peers to offline; they reconnect cleanly')
+    drawStroke(alice, '#aa0000')
+    await waitFor(() => strokeIds(bob).length === 1)
+
+    // Simulate a network blip by terminating every socket in the room from
+    // the relay side. The relay keeps running; both transports should see
+    // 'close' → schedule reconnect → re-establish on their own.
+    relay.dropPeersIn(cap.roomId)
+    await waitFor(
+      () => alice.transport.state() !== 'connected' && bob.transport.state() !== 'connected',
+    )
+    await waitFor(
+      () => alice.transport.state() === 'connected' && bob.transport.state() === 'connected',
+    )
+
+    // Sync still works after the blip.
+    drawStroke(alice, '#aa0001')
+    await waitFor(() => strokeIds(bob).length === 2)
+    expect(strokeIds(alice).sort()).toEqual(strokeIds(bob).sort())
+
+    await disconnect(alice)
+    await disconnect(bob)
+  })
+
+  it('relay restart drops peers to offline; they reconnect cleanly', async () => {
+    const cap = generateRoomCapability()
+    const alice = await connect('alice', cap.roomId, cap.keyBytes)
+    const bob = await connect('bob', cap.roomId, cap.keyBytes)
+    await new Promise((r) => setTimeout(r, 100))
+
+    // Establish shared lineage before bouncing the relay.
+    drawStroke(alice, '#aa0000')
+    await waitFor(() => strokeIds(bob).length === 1)
+
+    const port = relay.port
+    await relay.stop()
+    await waitFor(
+      () => alice.transport.state() === 'offline' && bob.transport.state() === 'offline',
+    )
+
+    // Each peer keeps drawing while the relay is unreachable.
+    drawStroke(alice, '#aa0001')
+    drawStroke(bob, '#bb0001')
+
+    // Bring the relay back on the same port. Peers should reconnect by
+    // themselves and reconcile the offline divergence.
+    relay = await startRelay({ port, host: '127.0.0.1' })
+    await waitFor(
+      () => alice.transport.state() === 'connected' && bob.transport.state() === 'connected',
+      { timeoutMs: 5000 },
+    )
+    // Convergence can take a few extra round-trips: the peer that reconnects
+    // first sends its hello before the second is in the room (the relay's
+    // hello fanout has nobody to send to), so only the second peer's hello is
+    // received. The bloom exchange still converges, just with one stale
+    // peerState on one side.
+    await waitFor(
+      () => strokeIds(alice).length === 3 && strokeIds(bob).length === 3,
+      { timeoutMs: 5000 },
+    )
+    expect(strokeIds(alice).sort()).toEqual(strokeIds(bob).sort())
+
+    await disconnect(alice)
+    await disconnect(bob)
+  })
 
   it.todo(
     'when relay rejoins a room with no live peers, a returning peer rebuilds its history from local IndexedDB',

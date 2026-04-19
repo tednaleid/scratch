@@ -23,6 +23,10 @@ export type RelayHandle = {
   stop: () => Promise<void>
   roomCount: () => number
   peerCountFor: (roomId: string) => number
+  // Test hook: simulate a network blip by abruptly closing every socket in a
+  // room. The relay keeps running; peers should reconnect on their own.
+  // Returns the number of sockets closed.
+  dropPeersIn: (roomId: string) => number
 }
 
 export async function startRelay(opts: RelayOptions = {}): Promise<RelayHandle> {
@@ -119,6 +123,16 @@ export async function startRelay(opts: RelayOptions = {}): Promise<RelayHandle> 
     },
     roomCount: () => rooms.size,
     peerCountFor: (roomId) => rooms.get(roomId)?.size ?? 0,
+    dropPeersIn: (roomId) => {
+      const room = rooms.get(roomId)
+      if (!room) return 0
+      let n = 0
+      for (const ws of room) {
+        ws.terminate()
+        n++
+      }
+      return n
+    },
   }
 }
 

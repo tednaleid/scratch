@@ -50,6 +50,7 @@ export {
 export {
   EncryptedWebSocketTransport,
   type EncryptedTransportOptions,
+  type ReconnectOptions,
   type WebSocketFactory,
   type WebSocketLike,
 } from './sync/encrypted-transport.js'

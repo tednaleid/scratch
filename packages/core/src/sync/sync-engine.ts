@@ -166,6 +166,17 @@ export class SyncEngine {
   // ─── Senders ─────────────────────────────────────────────────────────────
 
   private sendHello(): void {
+    // We just (re)connected. Our view of every peer's sync state is
+    // potentially stale — they may have drawn things while we were offline,
+    // and we haven't been receiving their kickoffs. Clear our peerStates so
+    // subsequent bloom rounds start from scratch. The hello-resets-peerState
+    // rule on the receiver side handles the symmetric case.
+    //
+    // This matters specifically when both peers reconnect after a relay
+    // restart: the first reconnector's hello reaches an empty room (the
+    // relay just came back; the second peer hasn't joined yet), so without
+    // this clear the first reconnector's stale state would never be reset.
+    this.peerStates.clear()
     void this.transport().send(
       encodeFrame({
         kind: 'hello',
