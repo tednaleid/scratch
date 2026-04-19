@@ -190,26 +190,43 @@ Implications:
 - Adding more relay nodes for horizontal scale is sticky-by-room — peers in the same room must reach the same node. A real deployment would add a load balancer with hash-by-roomId routing, or split per-region.
 - Spinning up a transient diagnostic peer (`just listen <url>`) is cheap and leaves nothing behind on the server.
 
-## Sync protocol — current shape and known gaps
+## Sync protocol — current shape
 
-What works (covered by `packages/relay/src/integration.test.ts` and `packages/relay/src/partition.test.ts`):
+Steady-state sync runs on Automerge's per-peer `SyncState` bloom exchange (`packages/core/src/sync/automerge-sync.ts`). Each `SyncEngine` keeps a `Map<PeerId, SyncState>` and drives `generateSyncMessage` / `receiveSyncMessage` per remote peer. Snapshot adoption (`Editor.replaceFromBytes`) stays as a narrow bootstrap path for fresh joiners — bloom sync alone doesn't fix the "two independently-init'd docs can't merge losslessly" invariant, so the room's init chain still has to be handed off the first time a peer sees it.
 
-- Two peers in a fresh room: one draws, the other catches up via `sync-snapshot`.
-- A late joiner with no local state catches up to an existing non-fresh peer's snapshot.
-- The relay forwards only ciphertext.
-- "Fresh" is defined by stroke content (`Object.keys(strokes).length === 0`), not raw change count, so a peer that's only set its name/colour can still adopt a snapshot. The fix lives in `SyncEngine.isFresh` and is exercised by `packages/core/src/sync/sync-engine.test.ts`.
+Wire frames (inside the AES-GCM envelope, under `FRAME_KIND_SYNC`):
 
-What's broken or unimplemented (Phase 5 — these are explicit in `.llm/CURRENT_STATE.md` and `partition.test.ts`):
+- **hello** — broadcast on transport-connect. Carries `senderPeerId` + `fresh` bit. A receiving non-fresh peer responds with a snapshot if the sender is fresh; otherwise kicks off a bloom exchange. Receiving a hello always resets the sender's `SyncState` — it's the universal "I just (re)connected" signal, and without the reset a reconnecting peer's offline edits don't propagate (the other side's stale bloom thinks it's already caught up).
+- **sync** — per-peer bloom message from Automerge. Consumer updates doc via `Editor.adoptSyncedDoc`, then kicks off another round with the sender.
+- **snapshot** — full `Automerge.save(doc)`. One-shot bootstrap for a fresh peer; ignored by non-fresh peers (never clobber local work). Triggered in three places: by hello-fresh handoff, by the first local-change after a `fresh → non-fresh` transition, and as part of onSnapshot-adoption follow-up.
 
-- **Post-partition reconciliation.** Two peers that diverge while disconnected and then both reconnect *do not* converge today. Each is non-fresh, so each ignores the other's `sync-snapshot`, and `applyIncomingChanges` throws on the missing deps with no recovery path. Automerge can merge these two docs losslessly (they share a common ancestor), but our SyncEngine doesn't currently invoke that path. The proper fix is to use Automerge's per-peer `SyncState` machinery (bloom filters + heads exchange) instead of the current snapshot-or-incremental dichotomy.
-- **Transport reconnect/backoff.** `EncryptedWebSocketTransport` doesn't reconnect on close. A peer that goes through a network blip stays in `closed` until the page is refreshed. Phase 5 calls for 500 ms → 30 s jittered backoff with the SyncStatus chip reflecting it.
-- **Missing-dep recovery.** When `applyIncomingChanges` throws (incoming change references parents we don't have), the engine asks for a snapshot only if it's still fresh. A non-fresh peer in this state is stuck. Fix is bound up with the post-partition work above.
-- **Three-peer partition / reunification.** Same root cause as the two-peer case; `partition.test.ts` documents the desired behaviour.
+All frames are sender-tagged with the peerId *inside* the encrypted envelope so the content-blind relay never sees who's who.
+
+### Scenarios and what the engine does
+
+| # | Scenario | Behavior | Verified in |
+|---|----------|----------|-------------|
+| 1 | Two online peers, one draws | Drawer's first local change broadcasts a snapshot; the other peer adopts via `replaceFromBytes`. Subsequent strokes go via bloom `kickOff`. | `relay/integration.test.ts` "two peers converge on a stroke drawn by one"; `relay/partition.test.ts` "two peers converge on edits made while both online" |
+| 2 | Fresh peer joins a non-fresh room | Fresh peer's hello(fresh=true) triggers the non-fresh peer to broadcast a snapshot; fresh peer adopts, then bloom catches up to any intervening changes. | `relay/integration.test.ts` "a late peer catches up"; `relay/partition.test.ts` "a peer that was never connected joins late" |
+| 3 | Two peers partition, both draw offline, reconnect | Both peers send hello(fresh=false) on reconnect; each resets its peerState for the other; bloom exchange reconciles divergent changes. Shared lineage was established before the partition. | `relay/partition.test.ts` "two peers reconcile divergent edits made during a partition" |
+| 4 | Three peers, one isolated during partition | Isolated peer keeps drawing; on reconnect, hello resets its peerState at each other peer; bloom exchanges pairwise converge all three docs. | `relay/partition.test.ts` "three peers reconcile after a partition isolates one of them" |
+| 5 | Online peer disconnects, draws offline, reconnects | hello(fresh=false) after reconnect resets the peerState; bloom exchange with the still-online peer propagates the offline stroke. | `relay/partition.test.ts` "a peer that drew offline propagates its work after reconnect" |
+| 6 | Identity-only changes (setUserColor / setUserName) on an otherwise-fresh doc | Still treated as fresh (freshness gates on stroke content, not change count). Peer can adopt an incoming snapshot; identity is clobbered on adoption and typically re-applied on next interaction. | `core/sync/sync-engine.test.ts` "adopts a snapshot when our only changes are peer-identity" |
+| 7 | Plaintext on the wire | Never. IV + kind byte + ciphertext only; sender peerId is inside the encrypted payload. | `relay/integration.test.ts` "only forwards ciphertext — no plaintext stroke colour leaks" |
+| 8 | Transport network blip → auto-reconnect | **Not handled.** Transport stays `closed`; page refresh required. Phase 5 item #2. | `relay/partition.test.ts` `it.todo` "transport auto-reconnects" |
+| 9 | Relay restart drops peers to offline | **Not handled.** Same fix as #8. | `relay/partition.test.ts` `it.todo` "relay restart drops peers to offline" |
+| 10 | Returning peer rebuilds from IndexedDB with no live peers | **Not handled end-to-end.** Local-storage load works; convergence-on-rejoin with later peers depends on #8 landing. Phase 5 item #6. | `relay/partition.test.ts` `it.todo` "returning peer rebuilds its history from local IndexedDB" |
+
+### Invariants that still bite
+
+- **Two independently-init'd docs cannot merge losslessly.** Each has its own init change creating a distinct `strokes` ObjID; a bloom merge picks one map and orphans the other's entries. Bloom sync doesn't fix this. The engine prevents it by ensuring exactly one side is fresh on any first-exchange (room-scoped storage + snapshot handoff).
+- **`peerStates` grows unbounded over a session.** The content-blind relay has no presence signal to prune on. Acceptable for the spike; revisit alongside Phase 5 item #2 (presence-based eviction).
 
 ## Decision log
 
 Newest first. Add to the top when something changes.
 
+- **2026-04-19 — SyncState bloom-filter sync replaces the hand-rolled protocol.** Phase 5 item #1. The `sync-request` / `sync-payload` / `sync-snapshot` triad is gone; `SyncEngine` now maintains a `Map<PeerId, SyncState>` and drives Automerge's `generateSyncMessage` / `receiveSyncMessage` per peer. Sender-peerId is tagged inside the AES-GCM envelope (relay stays content-blind; no regression in threat model). Snapshot stays as the fresh-joiner bootstrap because bloom sync doesn't fix the two-independently-init'd-docs invariant. A hello frame resets the sender's peerState on receive — required so a reconnecting peer's offline edits aren't hidden behind a stale bloom. Flips three `it.todo` cases in `packages/relay/src/partition.test.ts`: two-peer partition reconcile, three-peer isolation reconcile, offline-drew-then-reconnect. Transport auto-reconnect (item #2) and session-peerId persistence (item #6) remain out of scope; `relay/partition.test.ts` still carries three `it.todo` for those.
 - **2026-04-19 — "fresh" is stroke-count, not change-count.** `SyncEngine.isFresh` was `getChanges().length <= 1`, but `setUserColor` / `setUserName` (called once at openDoc time for any peer with an entry in localStorage) make 1-2 real Automerge changes. A fresh joiner therefore looked non-fresh, and refused to adopt the originator's snapshot — both browsers ended up "Connected" but stuck. New definition: a doc is fresh iff it has no strokes. Identity changes are peer metadata that re-applies on the next interaction; losing them on snapshot adoption is fine. Same gate now also guards `broadcastLocalChange` so identity-only changes never trigger a snapshot broadcast.
 - **2026-04-19 — `Editor.userInfoForActor(actor)` for remote-name rendering.** The change-log's `ActorChip` was showing `actor.slice(0,6)` for any non-local peer. Added a core helper that walks `doc.users` keys and matches each via `actorIdFor(peerId)`, returning the matching peer's `UserInfo`. The chip now uses it for both label and chip background colour (peer's own `color` instead of an actor-hash hue). Test exercises the real sync path (`replaceFromBytes` then later identity changes) — note that the merge path drops user-map entries per the documented Automerge limitation, so the test can't construct the same state via `importBytes`.
 - **2026-04-19 — `just fix-binaries` for Sequoia + Dropbox esbuild rejection.** `xattr -cr` (the existing `just unquarantine`) wasn't enough: macOS Sequoia auto-applies `com.apple.provenance` to native binaries inside Dropbox-managed paths and re-applies it after every `bun install`. Gatekeeper rejects them for child-process launches even though the binaries run fine via direct shell invocation, so `just build` died with "The service was stopped: write EPIPE" during `vite.config.ts` transform. New recipe clears xattrs, explicitly drops `com.apple.provenance`, and ad-hoc re-signs every `esbuild` + `*.node` under `node_modules` with `codesign --force --sign -`. Documented in CLAUDE.md's watch-out section.
