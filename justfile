@@ -49,6 +49,34 @@ clean:
 unquarantine:
     xattr -cr node_modules
 
+# Stronger fix when `just unquarantine` isn't enough on Sequoia: clear xattrs,
+# explicitly drop `com.apple.provenance`, and ad-hoc re-sign native binaries
+# so Gatekeeper stops rejecting them. Use when `just build` dies with
+# "The service was stopped" during vite.config.ts transform.
+fix-binaries:
+    xattr -cr node_modules
+    find node_modules -type f \( -name esbuild -perm +0111 -o -name '*.node' \) 2>/dev/null | while read f; do xattr -d com.apple.provenance "$f" 2>/dev/null || true; codesign --force --sign - "$f" 2>/dev/null || true; done
+    @echo "re-signed esbuild + *.node; try \`just build\` again"
+
+# Sanity-check that esbuild's native binary actually runs (Dropbox quarantine likes to SIGKILL it).
+# Use this when `just build` dies with "The service was stopped".
+esbuild-check:
+    node_modules/.bin/esbuild --version
+
+# Diagnose why a native binary is being SIGKILL'd by Gatekeeper.
+# Reports xattr state, code-signing state, and architecture for the given path.
+# Usage: just bin-doctor node_modules/@esbuild/darwin-arm64/bin/esbuild
+bin-doctor BIN:
+    @echo "==> path:    {{BIN}}"
+    @echo "==> file:    $(file -b {{BIN}})"
+    @echo "==> xattrs:  $(xattr -l {{BIN}} 2>/dev/null || echo '(none)')"
+    @echo "==> signing:"
+    @codesign -dv {{BIN}} 2>&1 | sed 's/^/    /'
+    @echo "==> Gatekeeper:"
+    @spctl --assess --verbose=4 {{BIN}} 2>&1 | sed 's/^/    /' || true
+    @echo "==> launch:"
+    @{{BIN}} --version 2>&1 | sed 's/^/    /'; echo "    exit=$?"
+
 # Nuke node_modules + lockfile and reinstall from scratch
 reinstall:
     rm -rf node_modules packages/*/node_modules bun.lock
