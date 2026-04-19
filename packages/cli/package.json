@@ -1,0 +1,13 @@
+{
+  "name": "@scratch/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/main.ts",
+    "demo": "echo 'CLI demo not set up yet — Phase 3.5.' && exit 0"
+  },
+  "dependencies": {
+    "@scratch/core": "workspace:*"
+  }
+}
