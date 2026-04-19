@@ -134,6 +134,13 @@ Each `Editor` method *is* the command. There is no `DrawingCommand` union dispat
 
 Saves are debounced (~250ms) to avoid write amplification during pointer-frame-rate drawing. A `beforeunload` flush protects against tab closes. All of this happens in `bootstrap.ts` for the web and `session.ts` for the CLI — the same `editor.onChange` subscription, different side effects.
 
+Doc ids in storage are scoped so joining a room never touches the solo doc:
+
+- `'solo'` — the user's local-only drawing (what they see when there's no fragment in the URL).
+- `room:${roomId}` — per-room doc when a share URL is open.
+
+When the user clicks **Share** from a solo doc, we copy the bytes under `'solo'` into `room:${newRoomId}` before installing the engine. When the user **Join**s a room we've never seen, we start with a fresh `Editor` under `room:${roomId}`; the sync-snapshot exchange seeds it. This preserves the "two fresh docs can't merge" invariant — we never try to merge two independently-initialised docs, because only *one* of them is ever the fresh side of an adoption.
+
 ## The change inspector
 
 `packages/web/src/ui/ChangeLog.tsx` is a drawer that reads `editor.getChanges()` (incrementally decoded and cached on the `Editor` for performance) and renders each change with its actor, message, hash, op count, and relative time. By default consecutive `append-point` changes from the same actor collapse into a single "+N points" bundle row; a Raw toggle shows the flat firehose.
@@ -161,6 +168,7 @@ These are commitments for when encrypted sync lands, documented here so the targ
 
 Newest first. Add to the top when something changes.
 
+- **2026-04-19 — room-scoped storage keys (Phase 3).** The solo doc persists under `'solo'`; a room's doc persists under `room:${roomId}`. Joining a room-scoped URL never touches the solo doc; Share copies solo → room-scoped before installing the engine. Keeps the "two fresh Automerge docs can't merge losslessly" invariant safe by guaranteeing that on any given sync exchange, exactly one side is fresh and adopts via snapshot.
 - **2026-04-19 — centre-pivot transforms.** Renderer and hit-test switched from origin-pivoted rotate/scale to centre-pivot (`translate → rotate → scale → translate(-centre)`). The origin-pivoted version was surprising at non-trivial positions and broke the resize gesture anchor.
 - **2026-04-19 — change inspector (Phase 1.5).** Added a labelled-change log to the UI before tackling sync. Motivation: once Phase 3 streams remote changes through the same doc, having a ready-made view to read off "that's bob" / "this was a set-color at 12:03" saves a round-trip every time something feels off.
 - **2026-04-19 — headless CLI promoted to Phase 2.5.** Originally Phase 3.5. Moved earlier so agents could exercise the real Editor without a browser while we still have the simplicity of solo mode. Phase 3 just adds a `join` command; the grammar stays the same.
