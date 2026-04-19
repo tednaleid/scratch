@@ -120,6 +120,18 @@ export class Editor {
     this.emit('remote')
   }
 
+  applyIncomingChanges(changes: Uint8Array[]): void {
+    if (changes.length === 0) return
+    const [next] = Automerge.applyChanges(this.doc, changes)
+    this.doc = next
+    this.emit('remote')
+  }
+
+  changesSinceHeads(remoteHeads: Automerge.Heads): Uint8Array[] {
+    if (remoteHeads.length === 0) return Automerge.getAllChanges(this.doc)
+    return Automerge.getChanges(Automerge.view(this.doc, remoteHeads), this.doc)
+  }
+
   // ——— Drawing ————————————————————————————————————————————————————————————
 
   startStroke(args: { color: string; width: number }): StrokeId {

@@ -33,6 +33,20 @@ export type {
   CryptoKeyHandle,
   CryptoProvider,
 } from './ports/crypto.js'
+export { WebCryptoProvider } from './sync/web-crypto-provider.js'
+export {
+  base64UrlEncode,
+  base64UrlDecode,
+} from './sync/base64url.js'
+export {
+  buildShareUrl,
+  generateRoomCapability,
+  parseFragment,
+  parseShareUrl,
+  ROOM_ID_BYTES,
+  ROOM_KEY_BYTES,
+  type RoomCapability,
+} from './sync/url.js'
 export type {
   Presence,
   PresenceListener,
