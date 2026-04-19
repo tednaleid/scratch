@@ -27,6 +27,7 @@ export function ChangeLog({ editor, onClose }: ChangeLogProps) {
   const [rawMode, setRawMode] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [baseIndex, setBaseIndex] = useState(0)
+  const [copyStatus, setCopyStatus] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const autoScrollRef = useRef(true)
 
@@ -95,6 +96,18 @@ export function ChangeLog({ editor, onClose }: ChangeLogProps) {
           />
           Raw
         </label>
+        <button
+          onClick={() => {
+            void copyDiagnostics(editor, changes, heads).then((ok) => {
+              setCopyStatus(ok ? 'Copied!' : 'Copy failed')
+              setTimeout(() => setCopyStatus(null), 1500)
+            })
+          }}
+          style={pillBtn}
+          title="Copy a JSON dump (peerId, heads, change count, last 50 changes, strokes summary) to the clipboard for diagnostics"
+        >
+          {copyStatus ?? 'Copy'}
+        </button>
         <button
           onClick={() => { setBaseIndex(changes.length); setExpanded(new Set()) }}
           style={pillBtn}
@@ -340,6 +353,44 @@ function actorColor(actor: string): string {
 
 function contrastColor(_bg: string): string {
   return '#1a1a1a'
+}
+
+async function copyDiagnostics(
+  editor: Editor,
+  changes: DecodedChange[],
+  heads: string[],
+): Promise<boolean> {
+  const snap = editor.snapshot()
+  const lastN = changes.slice(-50).map((c) => ({
+    seq: c.seq,
+    actor: c.actor,
+    time: new Date(c.time).toISOString(),
+    message: c.message,
+    ops: c.ops.length,
+    hash: c.hash,
+    deps: c.deps,
+  }))
+  const dump = {
+    capturedAt: new Date().toISOString(),
+    peerId: editor.peerId,
+    heads,
+    changeCount: changes.length,
+    strokeCount: Object.keys(snap.strokes).length,
+    strokeOrder: snap.strokeOrder,
+    users: Object.entries(snap.users).map(([peerId, info]) => ({
+      peerId,
+      name: info.name,
+      color: info.color,
+    })),
+    lastChanges: lastN,
+  }
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(dump, null, 2))
+    return true
+  } catch (err) {
+    console.warn('clipboard write failed', err)
+    return false
+  }
 }
 
 function relativeTime(epochMs: number): string {

@@ -42,6 +42,15 @@ export function App() {
   const sharing = useRef(false)
   const [shareMessage, setShareMessage] = useState<string | undefined>(undefined)
 
+  const handleSave = useCallback(() => {
+    if (!opened) return
+    const bytes = opened.editor.exportBytes()
+    const tag = opened.roomId ?? 'solo'
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    downloadBytes(bytes, `scratch-${tag}-${stamp}.scratch`)
+    flashMessage(setShareMessage, 'Saved')
+  }, [opened])
+
   const handleShare = useCallback(async () => {
     if (sharing.current || !opened) return
     sharing.current = true
@@ -91,9 +100,25 @@ export function App() {
     <Workspace
       opened={opened}
       onShare={handleShare}
+      onSave={handleSave}
       shareMessage={shareMessage}
     />
   )
+}
+
+function downloadBytes(bytes: Uint8Array, filename: string): void {
+  // Copy into a fresh Uint8Array so the buffer type is ArrayBuffer, not the
+  // generic ArrayBufferLike that Automerge.save returns. Blob() rejects the
+  // wider type under strict TS.
+  const blob = new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }
 
 async function tryClipboard(text: string): Promise<void> {
@@ -116,10 +141,12 @@ function flashMessage(
 function Workspace({
   opened,
   onShare,
+  onSave,
   shareMessage,
 }: {
   opened: OpenedDoc
   onShare: () => void
+  onSave: () => void
   shareMessage?: string
 }) {
   const { editor, syncEngine, presence } = opened
@@ -194,6 +221,7 @@ function Workspace({
         onToggleInspector={() => setShowInspector((v) => !v)}
         syncEngine={syncEngine}
         onShare={onShare}
+        onSave={onSave}
         syncStatusMessage={shareMessage}
       />
 

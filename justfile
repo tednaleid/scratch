@@ -120,6 +120,13 @@ smoke-cli:
 listen URL:
     bun run packages/cli/src/main.ts --memory --verbose --peer observer --join '{{URL}}'
 
+# Print diagnostic NDJSON for a saved .scratch file (heads, strokes, every
+# decoded change). Reads the file locally — no relay or network. Pair with
+# the toolbar Save button to capture two diverged peers and `diff` them.
+# Usage: just inspect path/to/file.scratch
+inspect FILE:
+    bun run packages/cli/src/inspect.ts {{FILE}}
+
 # Run Playwright e2e tests (boots relay + web server)
 e2e:
     bun run --filter @scratch/web e2e

@@ -18,6 +18,7 @@ export type ToolbarProps = {
   onToggleInspector: () => void
   syncEngine: SyncEngine | null
   onShare: () => void
+  onSave: () => void
   shareDisabled?: boolean
   syncStatusMessage?: string
 }
@@ -77,6 +78,14 @@ export function Toolbar(props: ToolbarProps) {
         title="Generate a share link and start a collaborative room"
       >
         Share
+      </button>
+
+      <button
+        style={btn(false)}
+        onClick={props.onSave}
+        title="Download the doc as a .scratch binary (full Automerge history)"
+      >
+        Save
       </button>
 
       <div style={{ flex: 1 }} />
