@@ -289,9 +289,11 @@ export class Editor {
 
   setUserName(name: string): void {
     const peerId = this.peerId
+    const existing = this.doc.users[peerId]
+    if (existing?.name === name) return
     this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setUserName), (d) => {
-      const existing = d.users[peerId]
-      if (existing) existing.name = name
+      const cur = d.users[peerId]
+      if (cur) cur.name = name
       else d.users[peerId] = { name, color: '#888888' } as UserInfo
     })
     this.emit('local')
@@ -299,9 +301,11 @@ export class Editor {
 
   setUserColor(color: string): void {
     const peerId = this.peerId
+    const existing = this.doc.users[peerId]
+    if (existing?.color === color) return
     this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setUserColor), (d) => {
-      const existing = d.users[peerId]
-      if (existing) existing.color = color
+      const cur = d.users[peerId]
+      if (cur) cur.color = color
       else d.users[peerId] = { name: '', color } as UserInfo
     })
     this.emit('local')

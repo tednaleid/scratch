@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Editor } from '@scratch/core'
 import { DrawingCanvas, type Tool } from './canvas/DrawingCanvas.js'
 import { Toolbar } from './ui/Toolbar.js'
@@ -9,7 +9,36 @@ import { createEditor } from './bootstrap.js'
 import { loadUserInfo, persistUserName } from './identity.js'
 
 export function App() {
-  const editor = useMemo<Editor>(() => createEditor(), [])
+  const [editor, setEditor] = useState<Editor | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    createEditor().then((ed) => {
+      if (!cancelled) setEditor(ed)
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  if (!editor) {
+    return (
+      <div
+        style={{
+          height: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontFamily: 'system-ui, sans-serif',
+          color: '#888',
+        }}
+      >
+        Loading…
+      </div>
+    )
+  }
+  return <Workspace editor={editor} />
+}
+
+function Workspace({ editor }: { editor: Editor }) {
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState('#1a1a1a')
   const [width, setWidth] = useState(3)
