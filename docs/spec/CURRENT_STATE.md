@@ -4,9 +4,9 @@ This document is the entry point for a new Claude (or human) picking up the spik
 
 ## TL;DR
 
-Phase 5 item #1 is in. Diverged peers now reconcile cleanly via Automerge's per-peer `SyncState` (bloom-filter sync): two-peer partitions, three-peer partitions with one isolated, and offline-drew-then-reconnect all converge. Hand-rolled `sync-request` / `sync-payload` / `sync-snapshot` protocol is gone; `Editor.replaceFromBytes` stays as the narrow fresh-joiner bootstrap because bloom sync doesn't fix the "two independently-init'd docs can't merge losslessly" invariant. 120 tests pass + 3 marked TODO across 20 files; `just check`, `just build`, and `just smoke-cli` are all green.
+Phase 5 items #1 and #2 are in. Diverged peers reconcile cleanly via Automerge's per-peer `SyncState` (bloom-filter sync), AND `EncryptedWebSocketTransport` auto-reconnects with jittered exponential backoff (500ms → 30s ±25%). A relay restart, a Wi-Fi blip, or any other transient drop now self-heals — both peers reconnect and the bloom exchange picks up offline changes from both sides. 123 tests pass + 1 marked TODO across 20 files; `just check`, `just build`, and `just smoke-cli` are all green.
 
-The next load-bearing item is **transport reconnect/backoff** (Phase 5 #2) — a network blip still requires a page refresh; the three remaining `it.todo` cases in `packages/relay/src/partition.test.ts` are all gated on that. See `ARCHITECTURE.md`'s "Sync protocol — current shape" section for the full scenarios table.
+The remaining `it.todo` is *"returning peer rebuilds its history from local IndexedDB"* (Phase 5 #6 — session peerId persistence + IndexedDB-only restart). The local-storage half already works in `openDoc`; the test needs a small bit of plumbing to assert end-to-end. See `ARCHITECTURE.md`'s "Sync protocol — current shape" section for the full scenarios table.
 
 ## Where each phase landed
 
@@ -20,16 +20,17 @@ The next load-bearing item is **transport reconnect/backoff** (Phase 5 #2) — a
 | 3 — encrypted sync | done | Content-blind relay (node:http + ws), `EncryptedWebSocketTransport` (AES-GCM 256, 12B IV, kind byte inside the envelope), `SyncEngine` (sync-request / sync-payload / sync-snapshot, since superseded by Phase 5.1), URL capability `#roomId=…&key=…`, room-scoped storage (`'solo'` vs `room:${roomId}`), in-place editor swap on Share, CLI `join <share-url>`. |
 | 4 — collaboration UX | done | `WebSocketPresence` adapter, 20Hz throttled cursor broadcast, `<CursorLayer>` with idle prune, hover-tooltip with author name, eraser-drag coalesces to single undo. |
 | 5.1 — post-partition reconciliation | done | Per-peer `Automerge.SyncState` bloom sync. Sender-tagged hello / sync / snapshot frames inside the AES-GCM envelope. Hello resets peerState on receive (solves the stale-bloom bug after reconnect). |
+| 5.2 — transport reconnect/backoff | done | `EncryptedWebSocketTransport` auto-reconnects after non-intentional close with jittered exponential backoff (500ms → 30s ±25%). New `'offline'` state distinct from `'closed'`. `sendHello` clears local peerStates so a relay-restart with both peers reconnecting at different times still converges (the first reconnector's hello reaches an empty room). |
 | 5 — remaining | open | See "Backlog" below. |
 
 ## What's solid (and how to verify)
 
-- `just check` — 120 passing + 3 todo across `core`, `web`, `relay`, `cli`. ESLint and `tsc -b` both clean.
+- `just check` — 123 passing + 1 todo across `core`, `web`, `relay`, `cli`. ESLint and `tsc -b` both clean.
 - `just build` — production Vite bundle (~1.18s after `just fix-binaries` if Sequoia esbuild trips). WASM + top-level-await plugins handle Automerge.
 - `just smoke-cli` — boots a real relay on an ephemeral port, spawns two CLI subprocesses, has them join the same room via the share URL, asserts a stroke from one shows up as `{t:"change"}` events on the other. End-to-end proof of the encrypted wire path without a browser.
 - `just listen <share-url>` — read-only observer; useful for debugging "why aren't my browsers syncing?" without DevTools. Spins up a verbose `--memory` peer that joins the room and prints every Automerge change as NDJSON.
 - `packages/relay/src/integration.test.ts` — captures every outbound frame and asserts it contains no plaintext stroke colour. Runs in `just check`.
-- `packages/relay/src/partition.test.ts` — now covers the full partition matrix (two-peer divergent, three-peer isolated, offline-drew-then-reconnect) alongside the always-online happy path and late-joiner snapshot adoption. Three `it.todo` cases remain, all gated on transport reconnect landing.
+- `packages/relay/src/partition.test.ts` — covers the full partition + reconnect matrix (two-peer divergent, three-peer isolated, offline-drew-then-reconnect, brief-blip auto-reconnect, relay-restart) alongside the always-online happy path and late-joiner snapshot adoption. One `it.todo` remains (IndexedDB-only returning-peer rejoin).
 
 For the full behavioural contract (happy path, partitions, known gaps, invariants), see `ARCHITECTURE.md` → "Sync protocol — current shape" — it has a scenarios table that maps each scenario to the test that pins it down.
 
@@ -37,11 +38,11 @@ For the full behavioural contract (happy path, partitions, known gaps, invariant
 
 In rough order of "blocks the demo experience" → "polish":
 
-1. **Transport reconnect/backoff** — *load-bearing*. `EncryptedWebSocketTransport` doesn't reconnect when the WebSocket closes. A network blip requires a page refresh today. Phase 5 calls for 500 ms → 30 s jittered backoff, with the existing `<SyncStatus>` chip reflecting the in-progress reconnect. Flips two `it.todo` cases: *"transport auto-reconnects after a brief network blip"* and *"relay restart drops peers to offline; they reconnect cleanly"* (the relay-restart case is just transport reconnect exercising the relay-side disconnect path — same fix). Now that SyncState is in place, reconnect only needs to rebuild the transport and re-`start` the engine; the hello-resets-peerState rule handles the rest.
+1. **`<SyncStatus>` reconnect polish** — reflect `'offline'` and the in-progress reconnect (e.g., pulsing dot, "reconnecting…" label) instead of a static "offline" tag. Transport already exposes the `'offline'` state; just needs UI.
 2. **Rotate URL** — generate a new capability, copy doc bytes into `room:${newRoomId}`, broadcast the new URL, signal old peers via a presence frame to reconnect or know they've been evicted.
 3. **First-open loading skeleton** — better than the current bare "Loading…" while a snapshot adoption is in flight.
-4. **Session persistence of peerId + last-seen cap per room** — refreshing a shared URL keeps the same peer identity; returning to a known room without the full URL works. The local-storage half (loading the room doc back from IndexedDB) already works in `openDoc`'s room branch; the missing piece is convergence-on-rejoin, which falls out as a side effect of item 1. Once it lands, the *"returning peer rebuilds its history from local IndexedDB"* `it.todo` flips green.
-5. **Playwright two-context regression test** — drive the headline two-browser demo in CI. Builds on item 1.
+4. **Session persistence of peerId + IndexedDB-only rejoin test** — refreshing a shared URL keeps the same peer identity; the *"returning peer rebuilds its history from local IndexedDB"* `it.todo` needs the test plumbing to pin it down end-to-end. The local-storage half already works in `openDoc`'s room branch; transport reconnect is in; only the test wiring is missing.
+5. **Playwright two-context regression test** — drive the headline two-browser demo in CI. Now unblocked.
 6. **Presence-based eviction of `peerStates`** — the `Map<PeerId, SyncState>` grows unbounded because the content-blind relay doesn't signal disconnects. Prune when presence stops arriving from a peer.
 7. **Doc compaction** — long-lived rooms accumulate change history; need a story for when to trigger Automerge's snapshot-and-discard.
 
@@ -65,13 +66,12 @@ Phase 4 also has loose ends explicitly deferred in the Phase 4 plan:
 ## Recent commits (newest first)
 
 ```
+90ca0c8 phase 5 #2: transport reconnect/backoff with peerStates clear on hello
+bbb258d share URL: rename `#id=` to `#roomId=`; tighten an integration waitFor
+fbc04d1 docs: reflect Phase 5 #1 landing; add sync scenarios table
 648f277 phase 5 #1: post-partition reconciliation via SyncState
 2e9fc14 CURRENT_STATE.md: map each partition.test.ts it.todo to a backlog item
 2d55905 CLAUDE.md: point at docs/spec/CURRENT_STATE.md, fix stale facts
 8837eb8 add docs/spec/CURRENT_STATE.md as the tracked state-of-the-spike doc
 efa982a phase 4: multi-erase coalescing, presence cursors, author tooltip
-ae90122 document current sync behaviour and partition gaps
-c66dbd9 show remote peers' names + colours in the change log
-0faf11d fix sync: identity-only joiner couldn't adopt snapshot; add just listen
-4782917 phase 3 verification: just smoke-cli end-to-end test
 ```
