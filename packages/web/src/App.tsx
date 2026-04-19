@@ -5,7 +5,8 @@ import {
   parseFragment,
   type PeerId,
 } from '@scratch/core'
-import { DrawingCanvas, type Tool } from './canvas/DrawingCanvas.js'
+import { DrawingCanvas, type HoverInfo, type Tool } from './canvas/DrawingCanvas.js'
+import { CursorLayer } from './canvas/CursorLayer.js'
 import { Toolbar } from './ui/Toolbar.js'
 import { SidePanel } from './ui/SidePanel.js'
 import { NameDialog } from './ui/NameDialog.js'
@@ -121,7 +122,19 @@ function Workspace({
   onShare: () => void
   shareMessage?: string
 }) {
-  const { editor, syncEngine } = opened
+  const { editor, syncEngine, presence } = opened
+
+  const handleCursorMove = presence
+    ? (p: { x: number; y: number } | null) => {
+        const info = editor.userInfo(editor.peerId)
+        presence.broadcast({
+          peerId: editor.peerId,
+          name: info?.name,
+          color: info?.color,
+          cursor: p ?? undefined,
+        })
+      }
+    : undefined
   const [tool, setTool] = useState<Tool>('pen')
   const [color, setColor] = useState('#1a1a1a')
   const [width, setWidth] = useState(3)
@@ -132,6 +145,7 @@ function Workspace({
   const [changeCount, setChangeCount] = useState(() => editor.getChanges().length)
   const [showInspector, setShowInspector] = useState(true)
   const [needsName, setNeedsName] = useState(() => !loadUserInfo(editor.peerId).name)
+  const [hovered, setHovered] = useState<HoverInfo | null>(null)
 
   useEffect(() => {
     const refresh = () => {
@@ -184,13 +198,50 @@ function Workspace({
       />
 
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, minWidth: 0, background: 'white' }}>
-          <DrawingCanvas editor={editor} tool={tool} color={color} width={width} />
+        <div style={{ flex: 1, minWidth: 0, background: 'white', position: 'relative' }}>
+          <DrawingCanvas
+            editor={editor}
+            tool={tool}
+            color={color}
+            width={width}
+            onCursorMove={handleCursorMove}
+            onHover={setHovered}
+          />
+          <CursorLayer editor={editor} presence={presence} />
+          <AuthorTooltip editor={editor} hovered={hovered} />
         </div>
         <SidePanel editor={editor} selection={selection} />
       </div>
 
       {showInspector && <ChangeLog editor={editor} onClose={() => setShowInspector(false)} />}
+    </div>
+  )
+}
+
+function AuthorTooltip({ editor, hovered }: { editor: OpenedDoc['editor']; hovered: HoverInfo | null }) {
+  if (!hovered) return null
+  const stroke = editor.snapshot().strokes[hovered.strokeId]
+  if (!stroke || stroke.peerId === editor.peerId) return null
+  const info = editor.userInfo(stroke.peerId)
+  const name = info?.name
+  if (!name) return null
+  const color = info?.color ?? '#888'
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: hovered.x + 12,
+        top: hovered.y + 12,
+        background: color,
+        color: 'white',
+        fontSize: 11,
+        padding: '2px 6px',
+        borderRadius: 6,
+        pointerEvents: 'none',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {name}
     </div>
   )
 }

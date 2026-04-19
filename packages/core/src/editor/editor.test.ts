@@ -138,6 +138,63 @@ describe('Editor — undo/redo', () => {
     ed.endStroke()
     expect(ed.canRedo()).toBe(false)
   })
+
+  it('coalesces a multi-stroke erase gesture into a single undo entry', () => {
+    const ed = makeEditor()
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const id = ed.startStroke({ color: '#000', width: 1 })
+      ed.appendPoint({ x: i, y: i })
+      ed.endStroke()
+      ids.push(id)
+    }
+    expect(ed.snapshot().strokeOrder).toEqual(ids)
+
+    ed.beginEraseGesture()
+    for (const id of ids) ed.eraseStroke(id)
+    ed.endGesture()
+
+    expect(ed.snapshot().strokeOrder).toEqual([])
+    // Three strokes erased, one undo step.
+    ed.undo()
+    expect(ed.snapshot().strokeOrder).toEqual(ids)
+    for (const id of ids) {
+      expect(ed.snapshot().strokes[id]).toBeDefined()
+    }
+    // Single redo brings them all down again.
+    ed.redo()
+    expect(ed.snapshot().strokeOrder).toEqual([])
+  })
+
+  it('restores erased strokes at their original z-order positions', () => {
+    const ed = makeEditor()
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const id = ed.startStroke({ color: '#000', width: 1 })
+      ed.endStroke()
+      ids.push(id)
+    }
+    // Erase the middle three in one gesture; first and last survive.
+    ed.beginEraseGesture()
+    ed.eraseStroke(ids[1]!)
+    ed.eraseStroke(ids[2]!)
+    ed.eraseStroke(ids[3]!)
+    ed.endGesture()
+    expect(ed.snapshot().strokeOrder).toEqual([ids[0], ids[4]])
+
+    ed.undo()
+    expect(ed.snapshot().strokeOrder).toEqual(ids)
+  })
+
+  it('a single eraseStroke without an open gesture still produces one undo entry', () => {
+    const ed = makeEditor()
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    ed.endStroke()
+    expect(ed.eraseStroke(id)).toBe(true)
+    expect(ed.canUndo()).toBe(true)
+    ed.undo()
+    expect(ed.snapshot().strokes[id]).toBeDefined()
+  })
 })
 
 describe('Editor — selection and user info', () => {

@@ -4,14 +4,20 @@ import { renderDoc } from './StrokeRenderer.js'
 
 export type Tool = 'pen' | 'eraser' | 'select'
 
+export type HoverInfo = { strokeId: string; x: number; y: number }
+
 export type DrawingCanvasProps = {
   editor: Editor
   tool: Tool
   color: string
   width: number
+  onCursorMove?: (p: { x: number; y: number } | null) => void
+  onHover?: (h: HoverInfo | null) => void
 }
 
-export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps) {
+const CURSOR_THROTTLE_MS = 50  // ~20Hz
+
+export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHover }: DrawingCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const toolRef = useRef(tool)
   const colorRef = useRef(color)
@@ -23,6 +29,12 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     | { kind: 'resize'; strokeId: string; startScale: number; origin: { x: number; y: number }; startDist: number }
     | null
   >(null)
+  const lastCursorSent = useRef(0)
+  const onCursorMoveRef = useRef(onCursorMove)
+  onCursorMoveRef.current = onCursorMove
+  const onHoverRef = useRef(onHover)
+  onHoverRef.current = onHover
+  const lastHover = useRef<HoverInfo | null>(null)
 
   // Keep latest tool/color/width in refs so handlers don't need re-binding.
   toolRef.current = tool
@@ -105,6 +117,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
       pointerRef.current = { kind: 'pen', strokeId }
     } else if (currentTool === 'eraser') {
       pointerRef.current = { kind: 'erase', lastPoint: p }
+      editor.beginEraseGesture()
       const hit = hitTestTopmost(p)
       if (hit) editor.eraseStroke(hit)
     } else {
@@ -130,10 +143,60 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     }
   }
 
+  function broadcastCursor(p: { x: number; y: number } | null): void {
+    const cb = onCursorMoveRef.current
+    if (!cb) return
+    if (p === null) {
+      lastCursorSent.current = 0
+      cb(null)
+      return
+    }
+    const now = Date.now()
+    if (now - lastCursorSent.current < CURSOR_THROTTLE_MS) return
+    lastCursorSent.current = now
+    cb(p)
+  }
+
+  function updateHover(p: { x: number; y: number } | null): void {
+    const cb = onHoverRef.current
+    if (!cb) return
+    // No hover when drawing/gesturing, or pointer left canvas.
+    if (p === null || pointerRef.current !== null || toolRef.current === 'pen') {
+      if (lastHover.current !== null) {
+        lastHover.current = null
+        cb(null)
+      }
+      return
+    }
+    const strokeId = hitTestTopmost(p)
+    if (!strokeId) {
+      if (lastHover.current !== null) {
+        lastHover.current = null
+        cb(null)
+      }
+      return
+    }
+    const prev = lastHover.current
+    if (
+      prev &&
+      prev.strokeId === strokeId &&
+      Math.abs(prev.x - p.x) < 4 &&
+      Math.abs(prev.y - p.y) < 4
+    ) {
+      return
+    }
+    const info: HoverInfo = { strokeId, x: p.x, y: p.y }
+    lastHover.current = info
+    cb(info)
+  }
+
   function onPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const p = localPoint(e)
+    broadcastCursor(p)
+    updateHover(p)
+
     const state = pointerRef.current
     if (!state) return
-    const p = localPoint(e)
 
     if (state.kind === 'pen') {
       editor.appendPoint(p)
@@ -159,7 +222,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     if (state.kind === 'pen') {
       editor.endStroke()
       editor.selectStroke(state.strokeId)
-    } else if (state.kind === 'move' || state.kind === 'resize') {
+    } else if (state.kind === 'move' || state.kind === 'resize' || state.kind === 'erase') {
       editor.endGesture()
     }
     pointerRef.current = null
@@ -174,6 +237,10 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onPointerLeave={() => {
+        broadcastCursor(null)
+        updateHover(null)
+      }}
       style={{ display: 'block', width: '100%', height: '100%', cursor, touchAction: 'none' }}
     />
   )

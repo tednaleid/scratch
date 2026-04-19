@@ -27,12 +27,17 @@ export type EditorListener = (event: EditorChangeEvent) => void
 
 type GestureField = 'transform'
 
-type Gesture = {
-  kind: 'transform'
-  strokeId: StrokeId
-  before: Stroke['transform']
-  fields: Set<GestureField>
-}
+type Gesture =
+  | {
+      kind: 'transform'
+      strokeId: StrokeId
+      before: Stroke['transform']
+      fields: Set<GestureField>
+    }
+  | {
+      kind: 'erase'
+      entries: Array<{ snapshot: Stroke; atIndex: number }>
+    }
 
 export class Editor {
   readonly peerId: PeerId
@@ -205,10 +210,20 @@ export class Editor {
       const i = d.strokeOrder.indexOf(id)
       if (i >= 0) d.strokeOrder.splice(i, 1)
     })
-    this.pushUndo({ kind: 'restore-stroke', snapshot, atIndex })
+    if (this.gesture?.kind === 'erase') {
+      this.gesture.entries.push({ snapshot, atIndex })
+    } else {
+      this.pushUndo({ kind: 'restore-stroke', snapshot, atIndex })
+    }
     if (this.selection === id) this.selection = null
     this.emit('local')
     return true
+  }
+
+  beginEraseGesture(): void {
+    if (this.gesture?.kind === 'erase') return
+    if (this.gesture) this.endGesture()
+    this.gesture = { kind: 'erase', entries: [] }
   }
 
   // ——— Selection (client-local, not in doc) ———————————————————————————————
@@ -296,6 +311,12 @@ export class Editor {
     if (!this.gesture) return
     const g = this.gesture
     this.gesture = null
+    if (g.kind === 'erase') {
+      if (g.entries.length > 0) {
+        this.pushUndo({ kind: 'restore-strokes', entries: g.entries })
+      }
+      return
+    }
     const current = this.doc.strokes[g.strokeId]
     if (!current) return
     const noChange =
@@ -308,8 +329,8 @@ export class Editor {
   }
 
   private ensureTransformGesture(id: StrokeId, currentTransform: Stroke['transform']): void {
-    if (this.gesture && this.gesture.strokeId === id) return
-    if (this.gesture && this.gesture.strokeId !== id) this.endGesture()
+    if (this.gesture?.kind === 'transform' && this.gesture.strokeId === id) return
+    if (this.gesture) this.endGesture()
     this.gesture = {
       kind: 'transform',
       strokeId: id,
@@ -418,6 +439,48 @@ export class Editor {
           d.strokeOrder.splice(insertAt, 0, snapshot.id)
         })
         return { kind: 'delete-stroke', strokeId: snapshot.id }
+      }
+      case 'restore-strokes': {
+        // Each entry's atIndex was captured at the moment that stroke was
+        // deleted, with all previously-deleted strokes already gone. Undo by
+        // re-inserting in reverse order of deletion: each insert restores the
+        // list to its state immediately before that deletion.
+        const reversed = [...op.entries].reverse()
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
+          for (const { snapshot, atIndex } of reversed) {
+            d.strokes[snapshot.id] = cloneStroke(snapshot)
+            const insertAt = atIndex >= 0 && atIndex <= d.strokeOrder.length
+              ? atIndex
+              : d.strokeOrder.length
+            d.strokeOrder.splice(insertAt, 0, snapshot.id)
+          }
+        })
+        return {
+          kind: 'delete-strokes',
+          strokeIds: op.entries.map((e) => e.snapshot.id),
+        }
+      }
+      case 'delete-strokes': {
+        const restored: Array<{ snapshot: Stroke; atIndex: number }> = []
+        for (const id of op.strokeIds) {
+          const stroke = this.doc.strokes[id]
+          if (!stroke) continue
+          restored.push({
+            snapshot: cloneStroke(stroke),
+            atIndex: this.doc.strokeOrder.indexOf(id),
+          })
+        }
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
+          for (const id of op.strokeIds) {
+            delete d.strokes[id]
+            const i = d.strokeOrder.indexOf(id)
+            if (i >= 0) d.strokeOrder.splice(i, 1)
+          }
+        })
+        for (const id of op.strokeIds) {
+          if (this.selection === id) this.selection = null
+        }
+        return { kind: 'restore-strokes', entries: restored }
       }
       case 'set-color': {
         const stroke = this.doc.strokes[op.strokeId]

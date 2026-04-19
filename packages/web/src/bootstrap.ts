@@ -4,12 +4,14 @@ import {
   SyncEngine,
   WebCryptoProvider,
   type PeerId,
+  type Presence,
   type RoomCapability,
   type WebSocketLike,
 } from '@scratch/core'
 import { browserClock } from './adapters/browser-clock.js'
 import { BrowserIdGenerator } from './adapters/browser-ids.js'
 import { IndexedDBStorage } from './adapters/indexed-db-storage.js'
+import { WebSocketPresence } from './adapters/web-socket-presence.js'
 import { loadUserInfo } from './identity.js'
 
 export const SOLO_DOC_ID = 'solo'
@@ -29,6 +31,7 @@ export type Boot = SoloBoot | RoomBoot
 export type OpenedDoc = {
   editor: Editor
   syncEngine: SyncEngine | null
+  presence: Presence | null
   roomId: string | null
   dispose: () => Promise<void>
 }
@@ -81,16 +84,21 @@ export async function openDoc(boot: Boot, peerId: PeerId): Promise<OpenedDoc> {
   window.addEventListener('beforeunload', flushSync)
 
   let syncEngine: SyncEngine | null = null
+  let presence: WebSocketPresence | null = null
   if (boot.kind === 'room') {
     const crypto = new WebCryptoProvider()
     const keyHandle = await crypto.importKey(boot.cap.keyBytes)
+    presence = new WebSocketPresence()
+    const localPresence = presence
     const transport = new EncryptedWebSocketTransport({
       serverUrl: RELAY_URL,
       roomId: boot.cap.roomId,
       keyHandle,
       crypto,
       webSocketFactory: (url) => new WebSocket(url) as unknown as WebSocketLike,
+      onPresenceFrame: (b) => localPresence.handleFrame(b),
     })
+    presence.setTransport(transport)
     syncEngine = new SyncEngine({ editor, transport, roomId: boot.cap.roomId })
     await syncEngine.start()
   }
@@ -105,6 +113,7 @@ export async function openDoc(boot: Boot, peerId: PeerId): Promise<OpenedDoc> {
   return {
     editor,
     syncEngine,
+    presence,
     roomId: boot.kind === 'room' ? boot.cap.roomId : null,
     dispose,
   }
