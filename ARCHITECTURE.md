@@ -34,16 +34,18 @@ The separation mirrors the architecture described in [`docs/spec/research.md`](.
 │                  CryptoProvider, Presence, Clock, IdGenerator │
 └──────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────┐
-│ adapters (browser, CLI, or future: relay sync)                │
+│ adapters (browser, CLI)                                       │
 │   IndexedDBStorage / FileStorage / InMemoryStorage            │
 │   BrowserClock / systemClock                                  │
 │   BrowserIdGenerator / NodeIdGenerator / SeededIdGenerator    │
-│   EncryptedWebSocketTransport  (Phase 3)                      │
-│   WebCryptoProvider            (Phase 3)                      │
+│   EncryptedWebSocketTransport                                 │
+│   WebCryptoProvider                                           │
+│   SyncEngine (sync-request / sync-payload / sync-snapshot)    │
 └──────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────┐
-│ relay/ (Bun WebSocket server, Phase 3)                        │
-│   content-blind room forwarder, forwards opaque ciphertext    │
+│ relay/ (node:http + ws, content-blind, stateless)             │
+│   pure fanout: groups sockets by /<roomId> and forwards       │
+│   opaque ciphertext between them. No history, no persistence. │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -55,7 +57,7 @@ The rule that goes with this picture:
 
 - **`packages/core`** — framework-free domain code. `Editor`, `ScratchDoc`, ports, in-memory doubles, all behavioural tests. Exports a single `@scratch/core` entry point.
 - **`packages/web`** — React + Vite UI. Owns the `DrawingCanvas`, `StrokeRenderer`, `Toolbar`, `SidePanel`, `NameDialog`, `ChangeLog`. Provides the browser adapters (`IndexedDBStorage`, `BrowserIdGenerator`, `browserClock`). Boots through `createEditor()` in `bootstrap.ts`.
-- **`packages/relay`** — a placeholder today. Phase 3 turns this into the content-blind Bun WebSocket server that routes opaque encrypted frames between peers in a room.
+- **`packages/relay`** — content-blind WebSocket server (Node `http` + `ws`) that fans opaque encrypted frames between peers in the same room. No persistence, no per-message state. `startRelay({ port, host, maxRoomSize, maxMessageBytes })` returns a handle with `roomCount` / `peerCountFor` introspection used by tests.
 - **`packages/cli`** — headless command-driven driver. Instantiates the same `Editor` the browser does, but with Node/Bun adapters (`FileStorage`, `NodeIdGenerator`). Reads one command per stdin line, emits NDJSON on stdout. This is how agents (and scripts) can exercise the real stack without a browser.
 
 ## Data model — `ScratchDoc`
@@ -145,29 +147,73 @@ When the user clicks **Share** from a solo doc, we copy the bytes under `'solo'`
 
 `packages/web/src/ui/ChangeLog.tsx` is a drawer that reads `editor.getChanges()` (incrementally decoded and cached on the `Editor` for performance) and renders each change with its actor, message, hash, op count, and relative time. By default consecutive `append-point` changes from the same actor collapse into a single "+N points" bundle row; a Raw toggle shows the flat firehose.
 
-The inspector matters because it's the cheapest way to understand what the CRDT is doing. Every message label comes from a shared `CHANGE_MESSAGES` constant so the log reads "start-stroke / append-point / set-color / translate / erase-stroke / undo". When encrypted sync lands in Phase 3, remote changes will appear here with a different actor chip — the same view, extended.
+The inspector matters because it's the cheapest way to understand what the CRDT is doing. Every message label comes from a shared `CHANGE_MESSAGES` constant so the log reads "start-stroke / append-point / set-color / translate / erase-stroke / undo". Remote changes appear here with the remote peer's name and colour (via `Editor.userInfoForActor(actor)`), not just an actor-id prefix.
 
 ## The CLI driver
 
 The hexagonal payoff is that the CLI is *the same Editor* the React app uses. Only the adapter wiring differs (FileStorage instead of IndexedDBStorage, NodeIdGenerator instead of BrowserIdGenerator, Node streams instead of DOM). Commands map 1:1 to Editor methods. Output is NDJSON: one ack per command plus optional `{t:"change"}` events in `--verbose` mode.
 
-Phase 3 adds a single command — `join <url>` — to wire the same session into the encrypted WebSocket transport. Everything else (draw / select / recolour / undo / snapshot / heads / changes) already works.
+`join <url>` (Phase 3) wires the same session into the encrypted WebSocket transport. The CLI also has a `--join <url>` startup flag, used by `just listen <url>` to spin up a verbose read-only observer for any share URL.
 
-## Security model (target shape for Phase 3)
+## Security model
 
-These are commitments for when encrypted sync lands, documented here so the target stays fixed while the plumbing is built.
-
-- URL capability: `https://…/#id=<12-char-base64url>&key=<43-char-base64url-256-bit>`. The fragment is never sent to the server; anyone with the URL has full read/write access.
-- Wire format per WebSocket frame: `[12-byte IV][1-byte frame kind][AES-GCM ciphertext incl. 16-byte tag]`. Two frame kinds: sync (Automerge deltas) and presence (ephemeral cursor/name heartbeats).
-- The relay sees room ids, connection counts, and ciphertext byte streams. It cannot see contents. A relay-level test asserts no forwarded bytes contain known plaintext substrings.
+- URL capability: `https://…/#id=<12-char-base64url>&key=<43-char-base64url-256-bit>`. The fragment is never sent to the server; anyone with the URL has full read/write access. Both halves are generated together by `generateRoomCapability()`. Keeping the room id and key as separate fields (rather than deriving one from the other) preserves the option to rotate the key while keeping the same room — useful for evicting a compromised peer or migrating crypto algorithms — though we don't exercise either today.
+- Wire format per WebSocket frame: `[12-byte IV][AES-GCM ciphertext including 16-byte auth tag]`. The plaintext that gets encrypted is `[1-byte frame kind][payload]`, so the kind byte (sync vs presence) is *inside* the encryption envelope — the relay can't even tell what kind of frame it's forwarding. Two frame kinds today: sync (Automerge deltas / snapshots) and presence (ephemeral cursor/name heartbeats — Phase 4).
+- A peer with the wrong key sees every incoming frame fail to decrypt; the engine drops it silently (`encrypted-transport.ts:108-111`). They look "Connected" but receive nothing — useful failure mode for diagnosing key mismatches.
+- The relay sees room ids (in the WebSocket path), connection counts, frame timing, and ciphertext byte sizes. It cannot see contents or frame kinds. `packages/relay/src/integration.test.ts` has a regression test ("the relay only forwards ciphertext — no plaintext stroke colour leaks") that runs on every `just check`.
 - No forward secrecy of past document content (CRDTs require full history to materialise state; ratcheting is incompatible).
-- URL rotation is the revocation primitive — generate a new key, re-encrypt, broadcast the new URL out-of-band to the remaining members.
+- URL rotation is the revocation primitive — generate a new key, re-encrypt, broadcast the new URL out-of-band to the remaining members. Phase 5 deliverable.
 - `<meta name="referrer" content="no-referrer">` already set in `index.html` so that chat-app link previews don't leak the fragment through referrers.
+
+## The relay (and what it doesn't keep)
+
+`packages/relay/src/server.ts` is a `node:http` + `ws` (not `Bun.serve` — see watch-out in CLAUDE.md) server. The whole forwarding logic is fifteen lines:
+
+```
+ws.on('message', (data, isBinary) => {
+  if (!isBinary) close
+  if (size > maxMessageBytes) close
+  for (peer of room) if (peer !== ws) peer.send(data)
+})
+```
+
+State the relay holds:
+
+- `rooms: Map<roomId, Set<WebSocket>>` — only live sockets, grouped by the path component (`/<roomId>`).
+- Nothing else. No message buffer, no per-peer state, no history, no persistence.
+
+When a socket disconnects, it's removed from the set; when the set empties, the room entry is deleted. **If every peer in a room disconnects, the relay forgets the room exists.** When the relay process restarts, all routing state is gone — peers have to reconnect to rebuild it. None of this is a problem because all authoritative state lives on the clients (Automerge doc + IndexedDB / FileStorage). The relay is a pure fanout.
+
+Implications:
+
+- Restarting the relay is safe at any time. Connected peers will just drop to `offline` until they reconnect (today: manual page refresh; Phase 5: auto-backoff).
+- Adding more relay nodes for horizontal scale is sticky-by-room — peers in the same room must reach the same node. A real deployment would add a load balancer with hash-by-roomId routing, or split per-region.
+- Spinning up a transient diagnostic peer (`just listen <url>`) is cheap and leaves nothing behind on the server.
+
+## Sync protocol — current shape and known gaps
+
+What works (covered by `packages/relay/src/integration.test.ts` and `packages/relay/src/partition.test.ts`):
+
+- Two peers in a fresh room: one draws, the other catches up via `sync-snapshot`.
+- A late joiner with no local state catches up to an existing non-fresh peer's snapshot.
+- The relay forwards only ciphertext.
+- "Fresh" is defined by stroke content (`Object.keys(strokes).length === 0`), not raw change count, so a peer that's only set its name/colour can still adopt a snapshot. The fix lives in `SyncEngine.isFresh` and is exercised by `packages/core/src/sync/sync-engine.test.ts`.
+
+What's broken or unimplemented (Phase 5 — these are explicit in `.llm/CURRENT_STATE.md` and `partition.test.ts`):
+
+- **Post-partition reconciliation.** Two peers that diverge while disconnected and then both reconnect *do not* converge today. Each is non-fresh, so each ignores the other's `sync-snapshot`, and `applyIncomingChanges` throws on the missing deps with no recovery path. Automerge can merge these two docs losslessly (they share a common ancestor), but our SyncEngine doesn't currently invoke that path. The proper fix is to use Automerge's per-peer `SyncState` machinery (bloom filters + heads exchange) instead of the current snapshot-or-incremental dichotomy.
+- **Transport reconnect/backoff.** `EncryptedWebSocketTransport` doesn't reconnect on close. A peer that goes through a network blip stays in `closed` until the page is refreshed. Phase 5 calls for 500 ms → 30 s jittered backoff with the SyncStatus chip reflecting it.
+- **Missing-dep recovery.** When `applyIncomingChanges` throws (incoming change references parents we don't have), the engine asks for a snapshot only if it's still fresh. A non-fresh peer in this state is stuck. Fix is bound up with the post-partition work above.
+- **Three-peer partition / reunification.** Same root cause as the two-peer case; `partition.test.ts` documents the desired behaviour.
 
 ## Decision log
 
 Newest first. Add to the top when something changes.
 
+- **2026-04-19 — "fresh" is stroke-count, not change-count.** `SyncEngine.isFresh` was `getChanges().length <= 1`, but `setUserColor` / `setUserName` (called once at openDoc time for any peer with an entry in localStorage) make 1-2 real Automerge changes. A fresh joiner therefore looked non-fresh, and refused to adopt the originator's snapshot — both browsers ended up "Connected" but stuck. New definition: a doc is fresh iff it has no strokes. Identity changes are peer metadata that re-applies on the next interaction; losing them on snapshot adoption is fine. Same gate now also guards `broadcastLocalChange` so identity-only changes never trigger a snapshot broadcast.
+- **2026-04-19 — `Editor.userInfoForActor(actor)` for remote-name rendering.** The change-log's `ActorChip` was showing `actor.slice(0,6)` for any non-local peer. Added a core helper that walks `doc.users` keys and matches each via `actorIdFor(peerId)`, returning the matching peer's `UserInfo`. The chip now uses it for both label and chip background colour (peer's own `color` instead of an actor-hash hue). Test exercises the real sync path (`replaceFromBytes` then later identity changes) — note that the merge path drops user-map entries per the documented Automerge limitation, so the test can't construct the same state via `importBytes`.
+- **2026-04-19 — `just fix-binaries` for Sequoia + Dropbox esbuild rejection.** `xattr -cr` (the existing `just unquarantine`) wasn't enough: macOS Sequoia auto-applies `com.apple.provenance` to native binaries inside Dropbox-managed paths and re-applies it after every `bun install`. Gatekeeper rejects them for child-process launches even though the binaries run fine via direct shell invocation, so `just build` died with "The service was stopped: write EPIPE" during `vite.config.ts` transform. New recipe clears xattrs, explicitly drops `com.apple.provenance`, and ad-hoc re-signs every `esbuild` + `*.node` under `node_modules` with `codesign --force --sign -`. Documented in CLAUDE.md's watch-out section.
+- **2026-04-19 — `just listen <url>` for read-only room observation.** CLI gained a `--join <url>` startup flag; new `just listen URL` recipe boots a verbose `--memory` peer that joins the room and prints every Automerge change as NDJSON. Useful for diagnosing "why aren't my two browsers syncing?" without DevTools — the listener is itself a third peer, so its sync behaviour is the same as the browsers'.
 - **2026-04-19 — room-scoped storage keys (Phase 3).** The solo doc persists under `'solo'`; a room's doc persists under `room:${roomId}`. Joining a room-scoped URL never touches the solo doc; Share copies solo → room-scoped before installing the engine. Keeps the "two fresh Automerge docs can't merge losslessly" invariant safe by guaranteeing that on any given sync exchange, exactly one side is fresh and adopts via snapshot.
 - **2026-04-19 — centre-pivot transforms.** Renderer and hit-test switched from origin-pivoted rotate/scale to centre-pivot (`translate → rotate → scale → translate(-centre)`). The origin-pivoted version was surprising at non-trivial positions and broke the resize gesture anchor.
 - **2026-04-19 — change inspector (Phase 1.5).** Added a labelled-change log to the UI before tackling sync. Motivation: once Phase 3 streams remote changes through the same doc, having a ready-made view to read off "that's bob" / "this was a set-color at 12:03" saves a round-trip every time something feels off.
