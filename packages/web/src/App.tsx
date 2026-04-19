@@ -4,6 +4,7 @@ import { DrawingCanvas, type Tool } from './canvas/DrawingCanvas.js'
 import { Toolbar } from './ui/Toolbar.js'
 import { SidePanel } from './ui/SidePanel.js'
 import { NameDialog } from './ui/NameDialog.js'
+import { ChangeLog } from './ui/ChangeLog.js'
 import { createEditor } from './bootstrap.js'
 import { loadUserInfo, persistUserName } from './identity.js'
 
@@ -16,6 +17,8 @@ export function App() {
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [, setVersion] = useState(0)
+  const [changeCount, setChangeCount] = useState(() => editor.getChanges().length)
+  const [showInspector, setShowInspector] = useState(true)
   const [needsName, setNeedsName] = useState(() => !loadUserInfo(editor.peerId).name)
 
   useEffect(() => {
@@ -23,6 +26,7 @@ export function App() {
       setSelection(editor.selected())
       setCanUndo(editor.canUndo())
       setCanRedo(editor.canRedo())
+      setChangeCount(editor.getChanges().length)
       setVersion((v) => v + 1)
     }
     refresh()
@@ -59,6 +63,9 @@ export function App() {
         onWidthChange={setWidth}
         canUndo={canUndo}
         canRedo={canRedo}
+        changeCount={changeCount}
+        showInspector={showInspector}
+        onToggleInspector={() => setShowInspector((v) => !v)}
       />
 
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
@@ -67,6 +74,8 @@ export function App() {
         </div>
         <SidePanel editor={editor} selection={selection} />
       </div>
+
+      {showInspector && <ChangeLog editor={editor} onClose={() => setShowInspector(false)} />}
     </div>
   )
 }

@@ -29,7 +29,7 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
   colorRef.current = color
   widthRef.current = width
 
-  // Render on editor changes.
+  // Canvas sizing + render loop, merged so a layout-driven resize also repaints.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -37,35 +37,33 @@ export function DrawingCanvas({ editor, tool, color, width }: DrawingCanvasProps
     if (!ctx) return
 
     const paint = () => {
+      const rect = canvas.getBoundingClientRect()
       renderDoc(ctx, editor.snapshot(), {
-        width: canvas.width,
-        height: canvas.height,
+        width: rect.width,
+        height: rect.height,
         selection: editor.selected(),
         showResizeHandle: toolRef.current === 'select',
       })
     }
 
-    paint()
-    const unsubscribe = editor.onChange(paint)
-    return () => { unsubscribe() }
-  }, [editor, tool])
-
-  // Canvas sizing — match device pixel ratio.
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
     const resize = () => {
       const rect = canvas.getBoundingClientRect()
       const dpr = window.devicePixelRatio || 1
-      canvas.width = rect.width * dpr
-      canvas.height = rect.height * dpr
-      const ctx = canvas.getContext('2d')
-      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      canvas.width = Math.max(1, Math.round(rect.width * dpr))
+      canvas.height = Math.max(1, Math.round(rect.height * dpr))
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      paint()
     }
+
     resize()
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  }, [])
+    const unsubscribe = editor.onChange(paint)
+    const ro = new ResizeObserver(resize)
+    ro.observe(canvas)
+    return () => {
+      unsubscribe()
+      ro.disconnect()
+    }
+  }, [editor, tool])
 
   function localPoint(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
     const canvas = canvasRef.current!

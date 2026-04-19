@@ -15,6 +15,8 @@ export {
   localCenter,
 } from './editor/hit-test.js'
 export type { InverseOp } from './editor/undo.js'
+export { CHANGE_MESSAGES, type ChangeMessage } from './editor/change-messages.js'
+export type { DecodedChange, Heads } from '@automerge/automerge'
 export { systemClock } from './ports/clock.js'
 export type { Clock } from './ports/clock.js'
 export type { IdGenerator } from './ports/ids.js'

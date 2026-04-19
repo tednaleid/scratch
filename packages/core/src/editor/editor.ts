@@ -10,6 +10,7 @@ import {
 } from '../document/schema.js'
 import type { Clock } from '../ports/clock.js'
 import type { IdGenerator } from '../ports/ids.js'
+import { CHANGE_MESSAGES } from './change-messages.js'
 import type { InverseOp } from './undo.js'
 
 export type EditorOptions = {
@@ -44,6 +45,8 @@ export class Editor {
   private listeners = new Set<EditorListener>()
   private readonly clock: Clock
   private readonly ids: IdGenerator
+  private decodedCache: Automerge.DecodedChange[] = []
+  private decodedCount = 0
 
   private constructor(options: EditorOptions, doc: Automerge.Doc<ScratchDoc>) {
     this.peerId = options.peerId
@@ -52,9 +55,20 @@ export class Editor {
     this.doc = doc
   }
 
+  private changeOpts(message: string): Automerge.ChangeOptions<ScratchDoc> {
+    return { message, time: this.clock.now() }
+  }
+
   static create(options: EditorOptions): Editor {
-    const initial = emptyDoc(options.clock.now())
-    const doc = Automerge.from<ScratchDoc>(initial, { actor: actorIdFor(options.peerId) })
+    const now = options.clock.now()
+    const initial = emptyDoc(now)
+    const empty = Automerge.init<ScratchDoc>({ actor: actorIdFor(options.peerId) })
+    const doc = Automerge.change(empty, { message: 'init', time: now }, (d) => {
+      d.meta = initial.meta
+      d.strokes = initial.strokes
+      d.strokeOrder = initial.strokeOrder
+      d.users = initial.users
+    })
     return new Editor(options, doc)
   }
 
@@ -65,6 +79,25 @@ export class Editor {
 
   snapshot(): ScratchDoc {
     return this.doc
+  }
+
+  getChanges(): Automerge.DecodedChange[] {
+    const raw = Automerge.getAllChanges(this.doc)
+    if (raw.length < this.decodedCount) {
+      // Rare: a merge could reorder / prune history. Rebuild from scratch.
+      this.decodedCache = raw.map((c) => Automerge.decodeChange(c))
+      this.decodedCount = raw.length
+    } else if (raw.length > this.decodedCount) {
+      for (let i = this.decodedCount; i < raw.length; i++) {
+        this.decodedCache.push(Automerge.decodeChange(raw[i]!))
+      }
+      this.decodedCount = raw.length
+    }
+    return this.decodedCache
+  }
+
+  getHeads(): Automerge.Heads {
+    return Automerge.getHeads(this.doc)
   }
 
   onChange(listener: EditorListener): () => void {
@@ -103,7 +136,7 @@ export class Editor {
       points: [],
       createdAt: this.clock.now(),
     }
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.startStroke), (d) => {
       d.strokes[id] = stroke
       d.strokeOrder.push(id)
     })
@@ -117,7 +150,7 @@ export class Editor {
     if (!this.currentStroke) return
     const id = this.currentStroke
     const t = this.clock.now()
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.appendPoint), (d) => {
       d.strokes[id]?.points.push({ x: point.x, y: point.y, t })
     })
     this.emit('local')
@@ -134,7 +167,7 @@ export class Editor {
     if (!stroke) return false
     const snapshot = cloneStroke(stroke)
     const atIndex = this.doc.strokeOrder.indexOf(id)
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.eraseStroke), (d) => {
       delete d.strokes[id]
       const i = d.strokeOrder.indexOf(id)
       if (i >= 0) d.strokeOrder.splice(i, 1)
@@ -165,7 +198,7 @@ export class Editor {
     if (!stroke) return false
     const before = stroke.color
     if (before === color) return false
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setColor), (d) => {
       const s = d.strokes[id]
       if (s) s.color = color
     })
@@ -179,7 +212,7 @@ export class Editor {
     if (!stroke) return false
     const before = stroke.width
     if (before === width) return false
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setWidth), (d) => {
       const s = d.strokes[id]
       if (s) s.width = width
     })
@@ -192,7 +225,7 @@ export class Editor {
     const stroke = this.doc.strokes[id]
     if (!stroke) return false
     this.ensureTransformGesture(id, stroke.transform)
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.translate), (d) => {
       const s = d.strokes[id]
       if (!s) return
       s.transform.x += dx
@@ -206,7 +239,7 @@ export class Editor {
     const stroke = this.doc.strokes[id]
     if (!stroke) return false
     this.ensureTransformGesture(id, stroke.transform)
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.resize), (d) => {
       const s = d.strokes[id]
       if (s) s.transform.scale = scale
     })
@@ -218,7 +251,7 @@ export class Editor {
     const stroke = this.doc.strokes[id]
     if (!stroke) return false
     this.ensureTransformGesture(id, stroke.transform)
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.rotate), (d) => {
       const s = d.strokes[id]
       if (s) s.transform.rotate = degrees
     })
@@ -256,7 +289,7 @@ export class Editor {
 
   setUserName(name: string): void {
     const peerId = this.peerId
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setUserName), (d) => {
       const existing = d.users[peerId]
       if (existing) existing.name = name
       else d.users[peerId] = { name, color: '#888888' } as UserInfo
@@ -266,7 +299,7 @@ export class Editor {
 
   setUserColor(color: string): void {
     const peerId = this.peerId
-    this.doc = Automerge.change(this.doc, (d) => {
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.setUserColor), (d) => {
       const existing = d.users[peerId]
       if (existing) existing.color = color
       else d.users[peerId] = { name: '', color } as UserInfo
@@ -292,7 +325,7 @@ export class Editor {
     this.endGesture()
     const op = this.undoStack.pop()
     if (!op) return false
-    const inverse = this.applyInverse(op)
+    const inverse = this.applyInverse(op, CHANGE_MESSAGES.undo)
     if (inverse) this.redoStack.push(inverse)
     this.emit('local')
     return true
@@ -301,20 +334,20 @@ export class Editor {
   redo(): boolean {
     const op = this.redoStack.pop()
     if (!op) return false
-    const inverse = this.applyInverse(op)
+    const inverse = this.applyInverse(op, CHANGE_MESSAGES.redo)
     if (inverse) this.undoStack.push(inverse)
     this.emit('local')
     return true
   }
 
-  private applyInverse(op: InverseOp): InverseOp | null {
+  private applyInverse(op: InverseOp, message: string): InverseOp | null {
     switch (op.kind) {
       case 'delete-stroke': {
         const stroke = this.doc.strokes[op.strokeId]
         if (!stroke) return null
         const snapshot = cloneStroke(stroke)
         const atIndex = this.doc.strokeOrder.indexOf(op.strokeId)
-        this.doc = Automerge.change(this.doc, (d) => {
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
           delete d.strokes[op.strokeId]
           const i = d.strokeOrder.indexOf(op.strokeId)
           if (i >= 0) d.strokeOrder.splice(i, 1)
@@ -324,7 +357,7 @@ export class Editor {
       }
       case 'restore-stroke': {
         const { snapshot, atIndex } = op
-        this.doc = Automerge.change(this.doc, (d) => {
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
           d.strokes[snapshot.id] = cloneStroke(snapshot)
           const insertAt = atIndex >= 0 && atIndex <= d.strokeOrder.length
             ? atIndex
@@ -337,7 +370,7 @@ export class Editor {
         const stroke = this.doc.strokes[op.strokeId]
         if (!stroke) return null
         const current = stroke.color
-        this.doc = Automerge.change(this.doc, (d) => {
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
           const s = d.strokes[op.strokeId]
           if (s) s.color = op.before
         })
@@ -347,7 +380,7 @@ export class Editor {
         const stroke = this.doc.strokes[op.strokeId]
         if (!stroke) return null
         const current = stroke.width
-        this.doc = Automerge.change(this.doc, (d) => {
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
           const s = d.strokes[op.strokeId]
           if (s) s.width = op.before
         })
@@ -357,7 +390,7 @@ export class Editor {
         const stroke = this.doc.strokes[op.strokeId]
         if (!stroke) return null
         const current = { ...stroke.transform }
-        this.doc = Automerge.change(this.doc, (d) => {
+        this.doc = Automerge.change(this.doc, this.changeOpts(message), (d) => {
           const s = d.strokes[op.strokeId]
           if (!s) return
           s.transform.x = op.before.x

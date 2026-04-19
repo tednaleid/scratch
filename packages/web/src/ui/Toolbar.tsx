@@ -12,6 +12,9 @@ export type ToolbarProps = {
   onWidthChange: (w: number) => void
   canUndo: boolean
   canRedo: boolean
+  changeCount: number
+  showInspector: boolean
+  onToggleInspector: () => void
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -76,6 +79,13 @@ export function Toolbar(props: ToolbarProps) {
         onClick={() => props.editor.redo()}
       >
         Redo
+      </button>
+      <button
+        style={btn(props.showInspector)}
+        onClick={props.onToggleInspector}
+        title="Show/hide the Automerge change log"
+      >
+        Changes ({props.changeCount})
       </button>
     </div>
   )
