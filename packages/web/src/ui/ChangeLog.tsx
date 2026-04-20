@@ -32,9 +32,23 @@ export function ChangeLog({ editor, onClose }: ChangeLogProps) {
   const autoScrollRef = useRef(true)
 
   useEffect(() => {
-    const bump = () => { setVersion((v) => v + 1) }
-    bump()
-    return editor.onChange(bump)
+    // Trailing-edge throttle. Rendering the change log walks the full change
+    // list and builds a large DOM tree; firing on every appendPoint pins the
+    // main thread while drawing. 150ms is imperceptible for a dev panel.
+    let pending: ReturnType<typeof setTimeout> | null = null
+    const bump = () => {
+      if (pending !== null) return
+      pending = setTimeout(() => {
+        pending = null
+        setVersion((v) => v + 1)
+      }, 150)
+    }
+    setVersion((v) => v + 1)
+    const unsubscribe = editor.onChange(bump)
+    return () => {
+      unsubscribe()
+      if (pending !== null) clearTimeout(pending)
+    }
   }, [editor])
 
   const changes = editor.getChanges()

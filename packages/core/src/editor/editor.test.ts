@@ -54,6 +54,46 @@ describe('Editor — solo drawing', () => {
   it('erase of non-existent stroke returns false', () => {
     expect(ed.eraseStroke('nope')).toBe(false)
   })
+
+  it('appends a batch of points in a single Automerge change', () => {
+    const id = ed.startStroke({ color: '#000', width: 1 })
+    const before = ed.getChanges().length
+    ed.appendPoints([
+      { x: 1, y: 1 },
+      { x: 2, y: 2 },
+      { x: 3, y: 3 },
+    ])
+    const after = ed.getChanges().length
+    expect(after - before).toBe(1)
+    expect(ed.snapshot().strokes[id]!.points).toHaveLength(3)
+    expect(ed.snapshot().strokes[id]!.points.map((p) => p.x)).toEqual([1, 2, 3])
+  })
+
+  it('appendPoints with empty array is a no-op', () => {
+    ed.startStroke({ color: '#000', width: 1 })
+    const before = ed.getChanges().length
+    ed.appendPoints([])
+    expect(ed.getChanges().length).toBe(before)
+  })
+
+  it('appendPoints with no current stroke is a no-op', () => {
+    const before = ed.getChanges().length
+    ed.appendPoints([{ x: 1, y: 1 }])
+    expect(ed.getChanges().length).toBe(before)
+  })
+
+  it('appendPoints emits a single local change event regardless of batch size', () => {
+    ed.startStroke({ color: '#000', width: 1 })
+    const events: string[] = []
+    ed.onChange((e) => events.push(e.source))
+    ed.appendPoints([
+      { x: 1, y: 1 },
+      { x: 2, y: 2 },
+      { x: 3, y: 3 },
+      { x: 4, y: 4 },
+    ])
+    expect(events).toEqual(['local'])
+  })
 })
 
 describe('Editor — undo/redo', () => {

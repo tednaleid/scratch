@@ -202,6 +202,22 @@ export class Editor {
     this.emit('local')
   }
 
+  // Batched variant: record many points in one Automerge change so a high-rate
+  // pointermove stream doesn't generate one change per sample. Callers should
+  // buffer in their own loop (e.g. requestAnimationFrame) and flush here.
+  appendPoints(points: ReadonlyArray<{ x: number; y: number }>): void {
+    if (!this.currentStroke) return
+    if (points.length === 0) return
+    const id = this.currentStroke
+    const t = this.clock.now()
+    this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.appendPoint), (d) => {
+      const stroke = d.strokes[id]
+      if (!stroke) return
+      for (const p of points) stroke.points.push({ x: p.x, y: p.y, t })
+    })
+    this.emit('local')
+  }
+
   endStroke(): void {
     if (!this.currentStroke) return
     this.currentStroke = null

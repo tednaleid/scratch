@@ -41,6 +41,28 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
   colorRef.current = color
   widthRef.current = width
 
+  const pendingPoints = useRef<{ x: number; y: number }[]>([])
+  const flushPointsRaf = useRef<number | null>(null)
+
+  function flushPendingPoints(): void {
+    if (flushPointsRaf.current !== null) {
+      cancelAnimationFrame(flushPointsRaf.current)
+      flushPointsRaf.current = null
+    }
+    if (pendingPoints.current.length === 0) return
+    const batch = pendingPoints.current
+    pendingPoints.current = []
+    editor.appendPoints(batch)
+  }
+
+  function schedulePointFlush(): void {
+    if (flushPointsRaf.current !== null) return
+    flushPointsRaf.current = requestAnimationFrame(() => {
+      flushPointsRaf.current = null
+      flushPendingPoints()
+    })
+  }
+
   // Canvas sizing + render loop, merged so a layout-driven resize also repaints.
   useEffect(() => {
     const canvas = canvasRef.current
@@ -48,6 +70,7 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+    let paintRaf: number | null = null
     const paint = () => {
       const rect = canvas.getBoundingClientRect()
       renderDoc(ctx, editor.snapshot(), {
@@ -55,6 +78,16 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
         height: rect.height,
         selection: editor.selected(),
         showResizeHandle: toolRef.current === 'select',
+      })
+    }
+    // Coalesce back-to-back editor.onChange events into one paint per frame.
+    // Without this a 60Hz pointer stream fans out to N subscribers × N changes
+    // each, and `renderDoc` walks every stroke on every call.
+    const schedulePaint = () => {
+      if (paintRaf !== null) return
+      paintRaf = requestAnimationFrame(() => {
+        paintRaf = null
+        paint()
       })
     }
 
@@ -68,12 +101,13 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     }
 
     resize()
-    const unsubscribe = editor.onChange(paint)
+    const unsubscribe = editor.onChange(schedulePaint)
     const ro = new ResizeObserver(resize)
     ro.observe(canvas)
     return () => {
       unsubscribe()
       ro.disconnect()
+      if (paintRaf !== null) cancelAnimationFrame(paintRaf)
     }
   }, [editor, tool])
 
@@ -113,7 +147,8 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     if (currentTool === 'pen') {
       editor.selectStroke(null)
       const strokeId = editor.startStroke({ color: colorRef.current, width: widthRef.current })
-      editor.appendPoint(p)
+      pendingPoints.current.push(p)
+      schedulePointFlush()
       pointerRef.current = { kind: 'pen', strokeId }
     } else if (currentTool === 'eraser') {
       pointerRef.current = { kind: 'erase', lastPoint: p }
@@ -199,7 +234,8 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     if (!state) return
 
     if (state.kind === 'pen') {
-      editor.appendPoint(p)
+      pendingPoints.current.push(p)
+      schedulePointFlush()
     } else if (state.kind === 'erase') {
       const hit = hitTestTopmost(p)
       if (hit) editor.eraseStroke(hit)
@@ -220,6 +256,10 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     const state = pointerRef.current
     if (!state) return
     if (state.kind === 'pen') {
+      // Flush any buffered pointer samples so the stroke commits fully before
+      // endStroke fires. endStroke runs even if there's nothing pending, since
+      // the rAF flush may have already landed earlier.
+      flushPendingPoints()
       editor.endStroke()
       editor.selectStroke(state.strokeId)
     } else if (state.kind === 'move' || state.kind === 'resize' || state.kind === 'erase') {
