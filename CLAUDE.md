@@ -16,7 +16,7 @@ Primary references:
 - [`docs/spec/plan.md`](./docs/spec/plan.md) — the original phased master plan.
 - [`docs/spec/research.md`](./docs/spec/research.md) — the original CRDT-migration research that motivates the whole project.
 
-Project-scoped feedback memories live at `~/.claude/projects/-Users-tednaleid-Library-CloudStorage-Dropbox-code-scratch-localfirsttest/memory/MEMORY.md`.
+Project-scoped feedback memories live at `~/.claude/projects/-Users-tednaleid-Library-CloudStorage-Dropbox-code-scratch-scratch/memory/MEMORY.md`.
 
 ## Ground rules
 
