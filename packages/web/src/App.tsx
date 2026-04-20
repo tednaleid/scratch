@@ -51,6 +51,29 @@ export function App() {
     flashMessage(setShareMessage, 'Saved')
   }, [opened])
 
+  const handleNew = useCallback(async () => {
+    if (!opened) return
+    const hasContent = Object.keys(opened.editor.snapshot().strokes).length > 0
+    if (hasContent && !window.confirm(
+      'Start a fresh room? The current drawing will be replaced locally. ' +
+      'Use Save first if you want to keep it.',
+    )) {
+      return
+    }
+    const cap = generateRoomCapability()
+    const base = window.location.origin + window.location.pathname
+    const shareUrl = buildShareUrl(base, cap)
+    window.history.replaceState(null, '', shareUrl)
+    await tryClipboard(shareUrl)
+    const prev = opened
+    // No seedFromSoloBytes: this is a deliberately fresh room, decoupled from
+    // whatever the user had previously accumulated in solo or another room.
+    const next = await openDoc({ kind: 'room', cap }, peerId)
+    setOpened(next)
+    void prev.dispose()
+    flashMessage(setShareMessage, 'New room — link copied')
+  }, [opened, peerId])
+
   const handleShare = useCallback(async () => {
     if (sharing.current || !opened) return
     sharing.current = true
@@ -101,6 +124,7 @@ export function App() {
       opened={opened}
       onShare={handleShare}
       onSave={handleSave}
+      onNew={handleNew}
       shareMessage={shareMessage}
     />
   )
@@ -142,11 +166,13 @@ function Workspace({
   opened,
   onShare,
   onSave,
+  onNew,
   shareMessage,
 }: {
   opened: OpenedDoc
   onShare: () => void
   onSave: () => void
+  onNew: () => void
   shareMessage?: string
 }) {
   const { editor, syncEngine, presence } = opened
@@ -222,6 +248,7 @@ function Workspace({
         syncEngine={syncEngine}
         onShare={onShare}
         onSave={onSave}
+        onNew={onNew}
         syncStatusMessage={shareMessage}
       />
 

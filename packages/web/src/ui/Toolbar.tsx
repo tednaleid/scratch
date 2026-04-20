@@ -19,6 +19,7 @@ export type ToolbarProps = {
   syncEngine: SyncEngine | null
   onShare: () => void
   onSave: () => void
+  onNew: () => void
   shareDisabled?: boolean
   syncStatusMessage?: string
 }
@@ -86,6 +87,14 @@ export function Toolbar(props: ToolbarProps) {
         title="Download the doc as a .scratch binary (full Automerge history)"
       >
         Save
+      </button>
+
+      <button
+        style={btn(false)}
+        onClick={props.onNew}
+        title="Start a fresh room. Discards the current doc locally; anyone still on the old URL keeps it."
+      >
+        New
       </button>
 
       <div style={{ flex: 1 }} />
