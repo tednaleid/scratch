@@ -4,7 +4,7 @@ This document is the entry point for a new Claude (or human) picking up the spik
 
 ## TL;DR
 
-Phase 5 items #1 and #2 are in. Diverged peers reconcile cleanly via Automerge's per-peer `SyncState` (bloom-filter sync), AND `EncryptedWebSocketTransport` auto-reconnects with jittered exponential backoff (500ms → 30s ±25%). A relay restart, a Wi-Fi blip, or any other transient drop now self-heals — both peers reconnect and the bloom exchange picks up offline changes from both sides. 123 tests pass + 1 marked TODO across 20 files; `just check`, `just build`, and `just smoke-cli` are all green.
+Phase 5 items #1 and #2 are in, plus post-landing polish: erase-to-empty now propagates (the sticky-freshness fix), remote erases clear local selection, and the pen path switched to shadow-rendered point batching so drawing stays snappy at large history sizes. There's also a **New** toolbar button for spinning up a fresh empty room without dragging the solo doc along. 129 tests pass + 1 marked TODO across 20 files; `just check`, `just build`, and `just smoke-cli` are all green.
 
 The remaining `it.todo` is *"returning peer rebuilds its history from local IndexedDB"* (Phase 5 #6 — session peerId persistence + IndexedDB-only restart). The local-storage half already works in `openDoc`; the test needs a small bit of plumbing to assert end-to-end. See `ARCHITECTURE.md`'s "Sync protocol — current shape" section for the full scenarios table.
 
@@ -21,11 +21,12 @@ The remaining `it.todo` is *"returning peer rebuilds its history from local Inde
 | 4 — collaboration UX | done | `WebSocketPresence` adapter, 20Hz throttled cursor broadcast, `<CursorLayer>` with idle prune, hover-tooltip with author name, eraser-drag coalesces to single undo. |
 | 5.1 — post-partition reconciliation | done | Per-peer `Automerge.SyncState` bloom sync. Sender-tagged hello / sync / snapshot frames inside the AES-GCM envelope. Hello resets peerState on receive (solves the stale-bloom bug after reconnect). |
 | 5.2 — transport reconnect/backoff | done | `EncryptedWebSocketTransport` auto-reconnects after non-intentional close with jittered exponential backoff (500ms → 30s ±25%). New `'offline'` state distinct from `'closed'`. `sendHello` clears local peerStates so a relay-restart with both peers reconnecting at different times still converges (the first reconnector's hello reaches an empty room). |
+| 5.2a — erase/selection/perf polish | done | Sticky freshness (`hasAnnouncedContent`) so erasing the last stroke still propagates. `Editor.emit('remote')` clears `selection` if the new doc drops it. `Editor.appendPoints([])` batches a pen gesture into one Automerge change per flush; `DrawingCanvas` flushes every 100ms and shadow-renders the pending buffer as the current stroke's tail so there's zero local lag. Paint coalesced per rAF; change-log subscribes with a 150ms throttle. **New** toolbar button starts a fresh empty room without seeding from solo. |
 | 5 — remaining | open | See "Backlog" below. |
 
 ## What's solid (and how to verify)
 
-- `just check` — 123 passing + 1 todo across `core`, `web`, `relay`, `cli`. ESLint and `tsc -b` both clean.
+- `just check` — 129 passing + 1 todo across `core`, `web`, `relay`, `cli`. ESLint and `tsc -b` both clean.
 - `just build` — production Vite bundle (~1.18s after `just fix-binaries` if Sequoia esbuild trips). WASM + top-level-await plugins handle Automerge.
 - `just smoke-cli` — boots a real relay on an ephemeral port, spawns two CLI subprocesses, has them join the same room via the share URL, asserts a stroke from one shows up as `{t:"change"}` events on the other. End-to-end proof of the encrypted wire path without a browser.
 - `just listen <share-url>` — read-only observer; useful for debugging "why aren't my browsers syncing?" without DevTools. Spins up a verbose `--memory` peer that joins the room and prints every Automerge change as NDJSON.
@@ -66,12 +67,14 @@ Phase 4 also has loose ends explicitly deferred in the Phase 4 plan:
 ## Recent commits (newest first)
 
 ```
+c45acc7 add New toolbar button: fresh empty room, no solo seed
+4181d94 perf: batch pen points, rAF-coalesce paint, throttle change log
+92fc98b fix: erase-to-empty now propagates; remote erase clears local selection
+483ccb8 diagnostics: Save button, just inspect, Copy diagnostics
+3806fcd SyncStatus: clickable connection toggle for partition simulation
+9203843 docs: reflect Phase 5 #2 landing; scenarios table rows 8-9 now handled
 90ca0c8 phase 5 #2: transport reconnect/backoff with peerStates clear on hello
 bbb258d share URL: rename `#id=` to `#roomId=`; tighten an integration waitFor
 fbc04d1 docs: reflect Phase 5 #1 landing; add sync scenarios table
 648f277 phase 5 #1: post-partition reconciliation via SyncState
-2e9fc14 CURRENT_STATE.md: map each partition.test.ts it.todo to a backlog item
-2d55905 CLAUDE.md: point at docs/spec/CURRENT_STATE.md, fix stale facts
-8837eb8 add docs/spec/CURRENT_STATE.md as the tracked state-of-the-spike doc
-efa982a phase 4: multi-erase coalescing, presence cursors, author tooltip
 ```
