@@ -182,11 +182,19 @@ async function main(): Promise<void> {
   // a "no-name" representative URL for copying into `just listen` etc.
   log(`share URL: ${buildShareUrl(`http://localhost:${ports[0]!}/`, cap)}`)
 
+  // `open` returns to the shell as soon as it's handed off to LaunchServices,
+  // so back-to-back calls can race against a cold-starting browser (Firefox
+  // in particular will sometimes drop the second URL while it's still
+  // booting). A short delay between opens lets the first window settle.
+  const OPEN_GAP_MS = 600
   for (const [i, port] of ports.entries()) {
     const name = DEMO_NAMES[i % DEMO_NAMES.length]!
     const url = `${buildShareUrl(`http://localhost:${port}/`, cap)}&name=${encodeURIComponent(name)}`
     log(`opening ${name.padEnd(5)} → ${url}`)
     Bun.spawn({ cmd: ['open', url], stdout: 'inherit', stderr: 'inherit' })
+    if (i < ports.length - 1) {
+      await new Promise((r) => setTimeout(r, OPEN_GAP_MS))
+    }
   }
 
   log('demo running. Ctrl-C to tear everything down.')
