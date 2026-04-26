@@ -44,13 +44,20 @@ export async function dispatch(line: string, ctx: CommandContext): Promise<void>
         return out.ok(c, { id })
       }
       case 'stroke-point': {
-        const [xs, ys] = rest
+        const [xs, ys, ps] = rest
         const x = Number(xs)
         const y = Number(ys)
         if (!Number.isFinite(x) || !Number.isFinite(y))
-          return out.error(c, 'usage: stroke-point <x> <y>')
-        editor.appendPoint({ x, y })
-        return out.ok(c, { x, y })
+          return out.error(c, 'usage: stroke-point <x> <y> [pressure]')
+        let pressure: number | undefined
+        if (ps !== undefined) {
+          const p = Number(ps)
+          if (!Number.isFinite(p) || p < 0 || p > 1)
+            return out.error(c, 'pressure must be a number in [0, 1]')
+          pressure = p
+        }
+        editor.appendPoint(pressure === undefined ? { x, y } : { x, y, pressure })
+        return out.ok(c, pressure === undefined ? { x, y } : { x, y, pressure })
       }
       case 'stroke-end': {
         editor.endStroke()

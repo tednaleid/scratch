@@ -1,5 +1,6 @@
 import type { ScratchDoc, Stroke } from '@scratch/core'
 import { localCenter, worldBbox } from '@scratch/core'
+import { strokeOutline } from './strokePath.js'
 
 export type RenderOptions = {
   width: number
@@ -39,29 +40,37 @@ function drawStroke(
   ctx.scale(t.scale, t.scale)
   ctx.translate(-cx, -cy)
 
-  ctx.strokeStyle = stroke.color
-  ctx.lineWidth = stroke.width
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
+  ctx.fillStyle = stroke.color
 
   if (stroke.points.length === 1) {
+    // perfect-freehand can't taper a one-point stroke meaningfully; render
+    // a dot the size of the configured width so a stylus tap still leaves
+    // a visible mark.
     const p = stroke.points[0]!
     ctx.beginPath()
     ctx.arc(p.x, p.y, stroke.width / 2, 0, Math.PI * 2)
-    ctx.fillStyle = stroke.color
     ctx.fill()
   } else {
-    ctx.beginPath()
-    ctx.moveTo(stroke.points[0]!.x, stroke.points[0]!.y)
-    for (let i = 1; i < stroke.points.length; i++) {
-      ctx.lineTo(stroke.points[i]!.x, stroke.points[i]!.y)
-    }
-    ctx.stroke()
+    fillOutline(ctx, strokeOutline(stroke.points, stroke.width, true))
   }
 
   ctx.restore()
 
   if (isSelected) drawSelectionHighlight(ctx, stroke, showResizeHandle)
+}
+
+export function fillOutline(
+  ctx: CanvasRenderingContext2D,
+  outline: number[][],
+): void {
+  if (outline.length < 3) return
+  ctx.beginPath()
+  ctx.moveTo(outline[0]![0]!, outline[0]![1]!)
+  for (let i = 1; i < outline.length; i++) {
+    ctx.lineTo(outline[i]![0]!, outline[i]![1]!)
+  }
+  ctx.closePath()
+  ctx.fill()
 }
 
 function drawSelectionHighlight(

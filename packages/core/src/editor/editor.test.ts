@@ -82,6 +82,24 @@ describe('Editor — solo drawing', () => {
     expect(ed.getChanges().length).toBe(before)
   })
 
+  it('stores pressure on a point only when the caller provides it', () => {
+    ed.startStroke({ color: '#000', width: 1 })
+    ed.appendPoint({ x: 1, y: 1 })
+    ed.appendPoint({ x: 2, y: 2, pressure: 0.7 })
+    ed.appendPoints([
+      { x: 3, y: 3 },
+      { x: 4, y: 4, pressure: 0.4 },
+    ])
+    const id = ed.snapshot().strokeOrder.at(-1)!
+    const points = ed.snapshot().strokes[id]!.points
+    expect(points.map((p) => p.pressure)).toEqual([undefined, 0.7, undefined, 0.4])
+    // Ensure absent pressure isn't materialised as an explicit `undefined`
+    // own-property — the field should genuinely not be present, so it
+    // serialises identically to a pre-pressure-era stored point.
+    expect(Object.hasOwn(points[0]!, 'pressure')).toBe(false)
+    expect(Object.hasOwn(points[1]!, 'pressure')).toBe(true)
+  })
+
   it('appendPoints emits a single local change event regardless of batch size', () => {
     ed.startStroke({ color: '#000', width: 1 })
     const events: string[] = []

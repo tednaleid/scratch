@@ -63,6 +63,35 @@ describe('CLI command dispatch', () => {
     expect(startEvent?.id).toBe(strokeIds[0])
   })
 
+  it('stroke-point accepts an optional pressure arg in [0, 1]', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #000 1')
+    await h.run('stroke-point 0 0')
+    await h.run('stroke-point 5 5 0.7')
+    await h.run('stroke-point 10 10 1')
+    await h.run('stroke-end')
+
+    const id = Object.keys(h.editor.snapshot().strokes)[0]!
+    const points = h.editor.snapshot().strokes[id]!.points
+    expect(points.map((p) => p.pressure)).toEqual([undefined, 0.7, 1])
+
+    const ackedPressures = h.events
+      .filter((e) => e.cmd === 'stroke-point')
+      .map((e) => e.pressure)
+    expect(ackedPressures).toEqual([undefined, 0.7, 1])
+  })
+
+  it('stroke-point rejects an out-of-range pressure', async () => {
+    const h = makeHarness()
+    await h.run('stroke-start #000 1')
+    await h.run('stroke-point 0 0 1.5')
+    const errs = h.events.filter((e) => e.t === 'error' && e.cmd === 'stroke-point')
+    expect(errs).toHaveLength(1)
+    // The point should not have been recorded.
+    const id = Object.keys(h.editor.snapshot().strokes)[0]!
+    expect(h.editor.snapshot().strokes[id]!.points).toHaveLength(0)
+  })
+
   it('recolor + undo cycles the stroke colour', async () => {
     const h = makeHarness()
     await h.run('stroke-start #000000 2')

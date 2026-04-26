@@ -1,7 +1,7 @@
 export type StrokeId = string
 export type PeerId = string
 
-export type Point = { x: number; y: number; t: number }
+export type Point = { x: number; y: number; t: number; pressure?: number }
 
 export type Transform = {
   x: number

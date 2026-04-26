@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Editor, pointInStroke, worldBbox, worldCenter } from '@scratch/core'
-import { renderDoc } from './StrokeRenderer.js'
+import { fillOutline, renderDoc } from './StrokeRenderer.js'
+import { strokeOutline, type PressurePoint } from './strokePath.js'
 
 export type Tool = 'pen' | 'eraser' | 'select'
 
@@ -41,7 +42,7 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
   colorRef.current = color
   widthRef.current = width
 
-  const pendingPoints = useRef<{ x: number; y: number }[]>([])
+  const pendingPoints = useRef<{ x: number; y: number; pressure?: number }[]>([])
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const schedulePaintRef = useRef<(() => void) | null>(null)
 
@@ -96,18 +97,17 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
       if (state?.kind === 'pen' && pendingPoints.current.length > 0) {
         const stroke = editor.snapshot().strokes[state.strokeId]
         if (stroke) {
-          const pts = pendingPoints.current
-          const last = stroke.points[stroke.points.length - 1]
+          // Re-run perfect-freehand over committed + buffered points with
+          // last:false so the trailing cap doesn't pop in until the gesture
+          // ends. The whole stroke is redrawn each frame; this is acceptable
+          // because the draw-in-flight stroke is the only thing changing.
+          // Strip `t` while concatenating: strokeOutline only needs x/y/p.
+          const all: PressurePoint[] = []
+          for (const p of stroke.points) all.push({ x: p.x, y: p.y, pressure: p.pressure })
+          for (const p of pendingPoints.current) all.push(p)
           ctx.save()
-          ctx.strokeStyle = stroke.color
-          ctx.lineWidth = stroke.width
-          ctx.lineCap = 'round'
-          ctx.lineJoin = 'round'
-          ctx.beginPath()
-          if (last) ctx.moveTo(last.x, last.y)
-          else ctx.moveTo(pts[0]!.x, pts[0]!.y)
-          for (const p of pts) ctx.lineTo(p.x, p.y)
-          ctx.stroke()
+          ctx.fillStyle = stroke.color
+          fillOutline(ctx, strokeOutline(all, stroke.width, false))
           ctx.restore()
         }
       }
@@ -146,10 +146,17 @@ export function DrawingCanvas({ editor, tool, color, width, onCursorMove, onHove
     }
   }, [editor, tool])
 
-  function localPoint(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } {
+  function localPoint(
+    e: React.PointerEvent<HTMLCanvasElement>,
+  ): { x: number; y: number; pressure?: number } {
     const canvas = canvasRef.current!
     const rect = canvas.getBoundingClientRect()
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+    // PointerEvent.pressure is 0 for devices that don't report pressure
+    // (typical mouse). Only forward strictly-positive values so perfect-
+    // freehand falls back to its velocity-based simulatePressure for
+    // non-pressure-bearing input.
+    const pressure = e.pressure > 0 ? e.pressure : undefined
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top, pressure }
   }
 
   function hitTestTopmost(p: { x: number; y: number }): string | null {

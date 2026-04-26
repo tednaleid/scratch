@@ -3,6 +3,7 @@ import { CANONICAL_EMPTY_BYTES } from '../document/canonical.js'
 import {
   IDENTITY_TRANSFORM,
   type PeerId,
+  type Point,
   type ScratchDoc,
   type Stroke,
   type StrokeId,
@@ -192,12 +193,12 @@ export class Editor {
     return id
   }
 
-  appendPoint(point: { x: number; y: number }): void {
+  appendPoint(point: { x: number; y: number; pressure?: number }): void {
     if (!this.currentStroke) return
     const id = this.currentStroke
     const t = this.clock.now()
     this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.appendPoint), (d) => {
-      d.strokes[id]?.points.push({ x: point.x, y: point.y, t })
+      d.strokes[id]?.points.push(makePoint(point.x, point.y, t, point.pressure))
     })
     this.emit('local')
   }
@@ -205,7 +206,7 @@ export class Editor {
   // Batched variant: record many points in one Automerge change so a high-rate
   // pointermove stream doesn't generate one change per sample. Callers should
   // buffer in their own loop (e.g. requestAnimationFrame) and flush here.
-  appendPoints(points: ReadonlyArray<{ x: number; y: number }>): void {
+  appendPoints(points: ReadonlyArray<{ x: number; y: number; pressure?: number }>): void {
     if (!this.currentStroke) return
     if (points.length === 0) return
     const id = this.currentStroke
@@ -213,7 +214,7 @@ export class Editor {
     this.doc = Automerge.change(this.doc, this.changeOpts(CHANGE_MESSAGES.appendPoint), (d) => {
       const stroke = d.strokes[id]
       if (!stroke) return
-      for (const p of points) stroke.points.push({ x: p.x, y: p.y, t })
+      for (const p of points) stroke.points.push(makePoint(p.x, p.y, t, p.pressure))
     })
     this.emit('local')
   }
@@ -554,6 +555,14 @@ export class Editor {
     }
     for (const l of this.listeners) l({ source })
   }
+}
+
+// Only attach pressure when the caller actually provided a value. Writing
+// `pressure: undefined` into Automerge would record an explicit undefined
+// op; leaving the field out preserves the "absent" semantics that older
+// stored points already have, so old and new docs encode the same way.
+function makePoint(x: number, y: number, t: number, pressure: number | undefined): Point {
+  return pressure === undefined ? { x, y, t } : { x, y, t, pressure }
 }
 
 function cloneStroke(s: Stroke): Stroke {
