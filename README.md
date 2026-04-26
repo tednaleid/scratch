@@ -32,9 +32,11 @@ If a freshly-installed binary (e.g. esbuild) gets SIGKILLed by macOS Gatekeeper 
 
 1. Starts the relay on `:8787` if it isn't already running.
 2. Spawns two Vite dev servers — one on `:5173`, one on `:5174`.
-3. Opens both URLs in your default browser.
+3. Generates a fresh AES-GCM key for this launch and opens both browser windows pre-joined to the same demo room (`#roomId=…&key=…` in the URL fragment). Start drawing immediately; strokes converge in both windows.
 
-Each port is a separate **origin**, so each tab gets its own `peerId` (stored in `localStorage`) and its own IndexedDB. That's what makes them behave as two distinct peers instead of one — two tabs on the *same* port would share storage and act as a single peer to the relay. Click **Share** in the first window, paste the URL into the second, and start drawing — strokes flow through the encrypted relay and converge in both windows.
+Each port is a separate **origin**, so each tab gets its own `peerId` (stored in `localStorage`) and its own IndexedDB. That's what makes them behave as two distinct peers instead of one — two tabs on the *same* port would share storage and act as a single peer to the relay.
+
+The room ID is hardcoded in the script so successive launches re-land in the same room and reload prior drawings from each origin's IndexedDB (`room:${roomId}`) — drawings persist launch-to-launch. The encryption key, by contrast, is regenerated every launch and never written to disk; that's what keeps the secret out of source control. The catch: any browser tab still open from a previous launch is holding the previous launch's key, so today's tabs can't decrypt yesterday's frames. Close stale tabs and reopen if you want them to rejoin. Pass `--fresh` (`just run-demo 2 --fresh`) to also generate a new room ID — a clean slate with no IndexedDB history loaded, equivalent to clicking the **New** toolbar button.
 
 ```mermaid
 flowchart LR

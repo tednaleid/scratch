@@ -2,15 +2,34 @@
 // ABOUTME: Boots the relay (if not already running) and N Vite dev servers on
 // ABOUTME: consecutive ports so each browser window is a separate origin with
 // ABOUTME: independent peerId + IndexedDB. Opens each URL in the default browser
-// ABOUTME: (macOS). Ctrl-C tears down every child started here.
+// ABOUTME: (macOS), pre-joined to a fixed demo room so drawings persist across
+// ABOUTME: launches. Pass --fresh for a one-off random room. Ctrl-C tears down.
 
 import type { Subprocess } from 'bun'
+import {
+  buildShareUrl,
+  generateRoomCapability,
+  type RoomCapability,
+} from '../packages/core/src/index.ts'
 
 const RELAY_PORT = 8787
 const FIRST_VITE_PORT = 5173
 const MAX_INSTANCES = 8
 const READY_TIMEOUT_MS = 30_000
 const POLL_INTERVAL_MS = 200
+
+// The roomId is the relay's fanout identifier — knowing it lets an observer
+// see encrypted frames flow but not decrypt them. We hardcode it so successive
+// `just run-demo` launches re-land in the same room and reload prior drawings
+// from IndexedDB (`room:${roomId}` is the per-origin storage key). The
+// encryption key is the secret that unlocks the wire frames; it's regenerated
+// per launch and has no business in source control. All N browsers opened by
+// a single launch share that one freshly-generated key, so they can decrypt
+// each other. A stale tab from a previous launch (with the previous launch's
+// key) will silently fail to decrypt today's frames — close it and reopen.
+// Pass --fresh to also generate a new roomId (a clean slate with no
+// IndexedDB history; equivalent to clicking the **New** toolbar button).
+const DEMO_ROOM_ID = '9ECZ5Kx49f99'
 
 type Child = { name: string; proc: Subprocess }
 
@@ -89,9 +108,30 @@ function parseInstances(raw: string | undefined): number {
   return n
 }
 
+function parseArgs(argv: string[]): { instances: number; fresh: boolean } {
+  const positional: string[] = []
+  let fresh = false
+  for (const arg of argv) {
+    if (arg === '--fresh') fresh = true
+    else if (arg.startsWith('--')) throw new Error(`unknown flag: ${arg}`)
+    else positional.push(arg)
+  }
+  return { instances: parseInstances(positional[0]), fresh }
+}
+
+function resolveCapability(fresh: boolean): RoomCapability {
+  // generateRoomCapability() rolls roomId + 32-byte AES-GCM key together. For
+  // the default (stable) path we keep the hardcoded roomId and replace just
+  // the key with a freshly-generated one — that's what gives us "persistence
+  // across launches via IndexedDB" while keeping the secret out of source.
+  // --fresh discards the stable roomId too, for a clean slate.
+  const generated = generateRoomCapability()
+  return fresh ? generated : { roomId: DEMO_ROOM_ID, keyBytes: generated.keyBytes }
+}
+
 async function main(): Promise<void> {
-  const instances = parseInstances(process.argv[2])
-  log(`launching ${instances} browser instance(s)`)
+  const { instances, fresh } = parseArgs(process.argv.slice(2))
+  log(`launching ${instances} browser instance(s)${fresh ? ' (fresh room)' : ''}`)
 
   process.on('SIGINT', () => { void teardown().then(() => process.exit(130)) })
   process.on('SIGTERM', () => { void teardown().then(() => process.exit(143)) })
@@ -124,8 +164,16 @@ async function main(): Promise<void> {
   await Promise.all(ports.map((p) => waitForPort(p, `vite`)))
   log(`all ${instances} vite server(s) ready: ${ports.map((p) => `:${p}`).join(', ')}`)
 
+  const cap = resolveCapability(fresh)
+  log(`demo room: ${cap.roomId}${fresh ? ' (fresh roomId)' : ' (stable roomId, drawings persist)'}`)
+  log(`encryption key generated for this launch — old tabs can't decrypt today's frames`)
+  // The share URL fragment (roomId + key) is the same across ports; only the
+  // host:port changes per origin. Print one representative so it can be
+  // copied for `just listen` / mobile / extra clients in this launch.
+  log(`share URL: ${buildShareUrl(`http://localhost:${ports[0]!}/`, cap)}`)
+
   for (const port of ports) {
-    const url = `http://localhost:${port}/`
+    const url = buildShareUrl(`http://localhost:${port}/`, cap)
     log(`opening ${url}`)
     Bun.spawn({ cmd: ['open', url], stdout: 'inherit', stderr: 'inherit' })
   }
