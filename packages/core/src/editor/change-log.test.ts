@@ -87,13 +87,17 @@ describe('change messages', () => {
     expect(after).not.toEqual(before)
   })
 
-  it('each change records the local peer as actor', () => {
+  it('each local mutation records the local peer as actor', () => {
     const ed = makeEditor('alice')
+    // Canonical empty doc contributes one init change under a fixed
+    // all-zeros actor — skip past it and assert that everything after
+    // is from the local peer.
+    const before = ed.getChanges().length
     ed.startStroke({ color: '#000', width: 2 })
     ed.appendPoint({ x: 1, y: 1 })
     ed.endStroke()
 
-    const actors = new Set(ed.getChanges().map((c) => c.actor))
-    expect(actors.size).toBe(1)
+    const localActors = new Set(ed.getChanges().slice(before).map((c) => c.actor))
+    expect(localActors.size).toBe(1)
   })
 })

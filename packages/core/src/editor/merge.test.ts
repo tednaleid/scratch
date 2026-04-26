@@ -183,4 +183,40 @@ describe('Merge semantics — Automerge conflicts', () => {
     expect(alice.snapshot().strokes[bobId]).toBeDefined()
     expect(events).toEqual(['remote'])
   })
+
+  // The pair() helper above seeds Bob from Alice's bytes, so they share an
+  // init change. This test instead constructs both peers independently via
+  // Editor.create and asserts that disjoint stroke additions still merge
+  // losslessly — the canonical-empty-doc invariant. Without it, Automerge's
+  // LWW-per-key on the root `strokes` field picks one peer's map and orphans
+  // the other's strokes (Alice's house and Bob's boat can't both survive).
+  it('two independently-created peers merge concurrent strokes losslessly', () => {
+    const clock = new FakeClock(1000)
+    const alice = Editor.create({
+      peerId: 'alice',
+      clock,
+      ids: new SeededIdGenerator('alice'),
+    })
+    const bob = Editor.create({
+      peerId: 'bob',
+      clock,
+      ids: new SeededIdGenerator('bob'),
+    })
+
+    const aliceId = alice.startStroke({ color: '#ff0000', width: 2 })
+    alice.appendPoint({ x: 0, y: 0 })
+    alice.endStroke()
+
+    const bobId = bob.startStroke({ color: '#0000ff', width: 3 })
+    bob.appendPoint({ x: 50, y: 50 })
+    bob.endStroke()
+
+    converge(alice, bob)
+
+    expect(alice.snapshot().strokes[aliceId]).toBeDefined()
+    expect(alice.snapshot().strokes[bobId]).toBeDefined()
+    expect(bob.snapshot().strokes[aliceId]).toBeDefined()
+    expect(bob.snapshot().strokes[bobId]).toBeDefined()
+    expect(alice.snapshot().strokeOrder).toEqual(bob.snapshot().strokeOrder)
+  })
 })

@@ -1,7 +1,7 @@
 import * as Automerge from '@automerge/automerge'
+import { CANONICAL_EMPTY_BYTES } from '../document/canonical.js'
 import {
   IDENTITY_TRANSFORM,
-  emptyDoc,
   type PeerId,
   type ScratchDoc,
   type Stroke,
@@ -64,15 +64,15 @@ export class Editor {
     return { message, time: this.clock.now() }
   }
 
+  // Every fresh peer starts from CANONICAL_EMPTY_BYTES — the same bytes for
+  // every peer in every room. That guarantees the root-level objects (the
+  // strokes map, strokeOrder list, users map, meta map) all share an ObjID
+  // across peers, which is what makes future bloom merges of disjoint
+  // additions converge losslessly. See packages/core/src/document/canonical.ts
+  // and ARCHITECTURE.md → "Canonical empty doc" for the rationale.
   static create(options: EditorOptions): Editor {
-    const now = options.clock.now()
-    const initial = emptyDoc(now)
-    const empty = Automerge.init<ScratchDoc>({ actor: actorIdFor(options.peerId) })
-    const doc = Automerge.change(empty, { message: 'init', time: now }, (d) => {
-      d.meta = initial.meta
-      d.strokes = initial.strokes
-      d.strokeOrder = initial.strokeOrder
-      d.users = initial.users
+    const doc = Automerge.load<ScratchDoc>(CANONICAL_EMPTY_BYTES, {
+      actor: actorIdFor(options.peerId),
     })
     return new Editor(options, doc)
   }

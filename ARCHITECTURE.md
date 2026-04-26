@@ -118,6 +118,18 @@ Undo pops an inverse and applies it as a **new** Automerge change — not a hist
 
 Gesture coalescing: drag/resize/rotate fire `translateStroke` / `resizeStroke` / `rotateStroke` many times per second. Each call is a real Automerge change in the doc, but only one `InverseOp` lands on the undo stack, captured at gesture start by `ensureTransformGesture` and finalised by `endGesture`. "One gesture = one undo entry" even though Automerge sees dozens of deltas underneath.
 
+## Canonical empty doc
+
+Every fresh `Editor` is built by `Automerge.load`-ing a single hardcoded byte string — `CANONICAL_EMPTY_BYTES` from `packages/core/src/document/canonical.ts` — under the local peer's actor id. The bytes are computed once at module load: `Automerge.init({ actor: '0'×32 })` followed by an `init` change that assigns `meta`, `strokes`, `strokeOrder`, and `users` to their empty values, then `Automerge.save`'d. Every peer in the world that runs this code computes the same bytes (the canonical actor and `time: 0` make the result deterministic across processes).
+
+Why this matters: Automerge identifies every map and list by an internal ObjID, generated from `(actor, op-counter)`. If each peer ran `Automerge.init` independently, each peer's `d.strokes` map would have a different ObjID. Later, when those docs try to merge, Automerge sees concurrent assignments to the *root* `strokes` field, applies LWW per key, picks one map, and silently orphans every stroke attached to the loser. *Alice's house and Bob's boat can't both survive a merge if their `strokes` maps are different objects.*
+
+By starting from canonical bytes, all peers' `d.strokes` map shares one ObjID. Subsequent stroke writes are per-key adds to *the same* map, which Automerge merges trivially (different stroke ULIDs → different keys → no conflict). Disjoint additions from any number of peers always converge.
+
+This pattern is the right answer for any local-first app on Automerge whose schema includes a container that's set in the init transaction — Limn included. Without it, you've got a latent data-loss bug that only surfaces when two truly-independent docs meet (e.g. both peers offline, both create their doc, both come online and try to merge).
+
+`Editor.load` and `Editor.replaceFromBytes` keep the same shape they had before: load from given bytes under our actor id. They're now the *only* paths into an editor's doc — `create` is just `load(CANONICAL_EMPTY_BYTES, ...)`. Snapshot adoption (`replaceFromBytes` triggered by `SyncEngine.onSnapshot`) is still useful as a fast-bootstrap for late joiners but is no longer load-bearing for correctness; two peers that both came up via `Editor.create` already share root and can converge via bloom sync alone.
+
 ## Why per-user local undo, not global
 
 Global undo — "anyone can undo anything" — needs causal-op tracking to handle cases like Bob undoing a stroke that Alice has since repainted. Per-user undo sidesteps this entirely: each peer's stack only contains its own `InverseOp`s. It's what Figma and tldraw ship, and it matches the user's mental model of "undo the last thing *I* did." A future phase could add a separate "history explorer" that materialises any past state from Automerge's built-in history, but that's different from interactive undo.
@@ -141,7 +153,7 @@ Doc ids in storage are scoped so joining a room never touches the solo doc:
 - `'solo'` — the user's local-only drawing (what they see when there's no fragment in the URL).
 - `room:${roomId}` — per-room doc when a share URL is open.
 
-When the user clicks **Share** from a solo doc, we copy the bytes under `'solo'` into `room:${newRoomId}` before installing the engine. When the user **Join**s a room we've never seen, we start with a fresh `Editor` under `room:${roomId}`; the sync-snapshot exchange seeds it. This preserves the "two fresh docs can't merge" invariant — we never try to merge two independently-initialised docs, because only *one* of them is ever the fresh side of an adoption.
+When the user clicks **Share** from a solo doc, we copy the bytes under `'solo'` into `room:${newRoomId}` before installing the engine. When the user **Join**s a room we've never seen, we start with a fresh `Editor` under `room:${roomId}` (which loads from `CANONICAL_EMPTY_BYTES` — see "Canonical empty doc"); the sync-snapshot exchange seeds it from the existing room state. The snapshot path remains useful as a fast bootstrap for catching up to history, but it's no longer the *only* way two peers can converge — peers that both come up fresh share root via the canonical bytes and reconcile via bloom sync alone.
 
 ## The change inspector
 
@@ -192,7 +204,7 @@ Implications:
 
 ## Sync protocol — current shape
 
-Steady-state sync runs on Automerge's per-peer `SyncState` bloom exchange (`packages/core/src/sync/automerge-sync.ts`). Each `SyncEngine` keeps a `Map<PeerId, SyncState>` and drives `generateSyncMessage` / `receiveSyncMessage` per remote peer. Snapshot adoption (`Editor.replaceFromBytes`) stays as a narrow bootstrap path for fresh joiners — bloom sync alone doesn't fix the "two independently-init'd docs can't merge losslessly" invariant, so the room's init chain still has to be handed off the first time a peer sees it.
+Steady-state sync runs on Automerge's per-peer `SyncState` bloom exchange (`packages/core/src/sync/automerge-sync.ts`). Each `SyncEngine` keeps a `Map<PeerId, SyncState>` and drives `generateSyncMessage` / `receiveSyncMessage` per remote peer. Snapshot adoption (`Editor.replaceFromBytes`) is a fast bootstrap for late joiners catching up to a long history, but bloom sync alone is now sufficient for correctness — every peer's root-level objects share an ObjID via `CANONICAL_EMPTY_BYTES` (see "Canonical empty doc"), so disjoint additions converge regardless of who arrived first.
 
 Wire frames (inside the AES-GCM envelope, under `FRAME_KIND_SYNC`):
 
@@ -219,12 +231,14 @@ All frames are sender-tagged with the peerId *inside* the encrypted envelope so 
 
 ### Invariants that still bite
 
-- **Two independently-init'd docs cannot merge losslessly.** Each has its own init change creating a distinct `strokes` ObjID; a bloom merge picks one map and orphans the other's entries. Bloom sync doesn't fix this. The engine prevents it by ensuring exactly one side is fresh on any first-exchange (room-scoped storage + snapshot handoff).
+- **Pre-canonical-init docs in IndexedDB don't share root with new ones.** `Editor.create` now uses `CANONICAL_EMPTY_BYTES` (see "Canonical empty doc" above), so any pair of peers freshly created today shares root and merges correctly. But docs that were created *before* the canonical-init change landed (sitting in some IndexedDB at `room:${oldRoomId}`) have their own per-peer init and still can't merge with each other or with new canonical-rooted docs. Recovery: clear the stale IndexedDB content (DevTools → Storage, or `just run-demo --fresh` for the demo) so the next boot creates a canonical-rooted doc fresh.
 - **`peerStates` grows unbounded over a session.** The content-blind relay has no presence signal to prune on. Acceptable for the spike; revisit alongside Phase 5 item #2 (presence-based eviction).
 
 ## Decision log
 
 Newest first. Add to the top when something changes.
+
+- **2026-04-26 — Canonical empty room doc.** Replaced the per-peer `Automerge.init` in `Editor.create` with a hardcoded `CANONICAL_EMPTY_BYTES` blob computed once at module load (`packages/core/src/document/canonical.ts`). Every peer's root-level objects (`d.strokes`, `d.strokeOrder`, `d.users`, `d.meta`) now share an ObjID across the room, which eliminates the longstanding "two independently-initialised docs can't merge losslessly" failure mode. Two peers that both come up fresh and concurrently draw disjoint strokes now converge cleanly via bloom sync alone — no winner/loser decision, no orphaned content. `replaceFromBytes` stays as a fast bootstrap for late joiners but is no longer required for correctness. Pre-existing IndexedDB content from before this change still has independent roots and can't be reconciled retroactively; recovery is to clear that storage. This pattern should port to Limn — any local-first app whose schema includes a container that's set in the init transaction has the same vulnerability.
 
 - **2026-04-19 — "New" toolbar button: fresh empty room, no solo seed.** Opening `/` (no fragment) loaded the `'solo'` IndexedDB doc, and Share always seeded that doc into the new room. "Get me a clean room" therefore meant clearing IndexedDB in DevTools. `handleNew` in `App.tsx` generates a new `RoomCapability`, pushes the URL via `history.replaceState`, copies it to the clipboard, and opens the doc without `seedFromSoloBytes` — so the new room starts at its own init change with zero strokes. Confirms before discarding if the current doc has any strokes (Save is the escape hatch). The old doc stays in IndexedDB untouched; peers still on the old URL are unaffected.
 - **2026-04-19 — Shadow-rendered pen + time-based point flush.** `appendPoint` used to do one `Automerge.change` per pointermove sample. At ~2700 changes the per-change cost + full-scene repaint + change-log re-render stacked up to 1–2s hitches while drawing. The pen path now buffers pointer samples in `DrawingCanvas.pendingPoints`, flushes via `setTimeout(100ms)` (or synchronously on `endStroke` / pointer cancel), and composites the pending tail on the canvas so the local user sees their line in real time with zero perceived lag. Remote peers see the stroke materialise in ~100ms chunks. Sibling optimisations: `renderDoc` is rAF-coalesced across `editor.onChange` fan-out; `ChangeLog` subscribes with a 150ms trailing-edge throttle so the dev panel can't pin the main thread on a multi-thousand-row re-render. New core API: `Editor.appendPoints(points[])` does one Automerge change per batch. Trade-off: strokes under construction render local-only until a flush boundary — acceptable because a stroke in flight has identity transform, so the shadow path doesn't need to replay `renderDoc`'s transform stack.
