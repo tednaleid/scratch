@@ -5,6 +5,7 @@
 // ABOUTME: (macOS), pre-joined to a fixed demo room so drawings persist across
 // ABOUTME: launches. Pass --fresh for a one-off random room. Ctrl-C tears down.
 
+import { existsSync } from 'node:fs'
 import type { Subprocess } from 'bun'
 import {
   buildShareUrl,
@@ -118,15 +119,36 @@ function parseInstances(raw: string | undefined): number {
   return n
 }
 
-function parseArgs(argv: string[]): { instances: number; fresh: boolean } {
+function parseArgs(argv: string[]): { instances: number; fresh: boolean; windows: boolean } {
   const positional: string[] = []
   let fresh = false
+  let windows = false
   for (const arg of argv) {
     if (arg === '--fresh') fresh = true
+    else if (arg === '--windows') windows = true
     else if (arg.startsWith('--')) throw new Error(`unknown flag: ${arg}`)
     else positional.push(arg)
   }
-  return { instances: parseInstances(positional[0]), fresh }
+  return { instances: parseInstances(positional[0]), fresh, windows }
+}
+
+// Build the `open` argv for a single URL. With --windows, prefer browsers
+// that support a per-launch new-window flag (Firefox, Chrome). Auto-detects
+// based on /Applications presence; falls back to plain `open` otherwise.
+// Note: `-na <browser>` overrides the system default browser, so on a
+// machine with both Firefox and Chrome installed we'll always pick Firefox
+// for the demo even if Chrome is the user's daily driver. That's a
+// deliberate trade-off — predictable demo experience over default-respect.
+function openCommand(url: string, windows: boolean): string[] {
+  if (!windows) return ['open', url]
+  if (existsSync('/Applications/Firefox.app')) {
+    return ['open', '-na', 'Firefox', '--args', '-new-window', url]
+  }
+  if (existsSync('/Applications/Google Chrome.app')) {
+    return ['open', '-na', 'Google Chrome', '--args', '--new-window', url]
+  }
+  log('--windows requested but neither Firefox nor Chrome is installed; using default browser (likely tabs)')
+  return ['open', url]
 }
 
 function resolveCapability(fresh: boolean): RoomCapability {
@@ -140,8 +162,8 @@ function resolveCapability(fresh: boolean): RoomCapability {
 }
 
 async function main(): Promise<void> {
-  const { instances, fresh } = parseArgs(process.argv.slice(2))
-  log(`launching ${instances} browser instance(s)${fresh ? ' (fresh room)' : ''}`)
+  const { instances, fresh, windows } = parseArgs(process.argv.slice(2))
+  log(`launching ${instances} browser instance(s)${fresh ? ' (fresh room)' : ''}${windows ? ' (new windows)' : ''}`)
 
   process.on('SIGINT', () => { void teardown().then(() => process.exit(130)) })
   process.on('SIGTERM', () => { void teardown().then(() => process.exit(143)) })
@@ -191,7 +213,7 @@ async function main(): Promise<void> {
     const name = DEMO_NAMES[i % DEMO_NAMES.length]!
     const url = `${buildShareUrl(`http://localhost:${port}/`, cap)}&name=${encodeURIComponent(name)}`
     log(`opening ${name.padEnd(5)} → ${url}`)
-    Bun.spawn({ cmd: ['open', url], stdout: 'inherit', stderr: 'inherit' })
+    Bun.spawn({ cmd: openCommand(url, windows), stdout: 'inherit', stderr: 'inherit' })
     if (i < ports.length - 1) {
       await new Promise((r) => setTimeout(r, OPEN_GAP_MS))
     }

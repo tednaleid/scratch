@@ -52,7 +52,10 @@ relay-dev:
 # Boot the relay (if not already running) and BROWSERS windows on separate
 # ports so each tab gets its own peerId + IndexedDB. Defaults to 2.
 # macOS-only (uses `open` to launch URLs). Ctrl-C tears everything down.
-# Usage: just run-demo  |  just run-demo 2  |  just run-demo 4 --fresh
+# Flags: --fresh    new roomId (no IndexedDB history loaded)
+#        --windows  open each URL in a new browser window instead of a tab
+#                   (Firefox/Chrome only; falls back to plain `open` otherwise)
+# Usage: just run-demo  |  just run-demo 2 --windows  |  just run-demo 4 --fresh
 [group('demo')]
 run-demo BROWSERS='2' *FLAGS='':
     bun run scripts/run-demo.ts {{BROWSERS}} {{FLAGS}}
