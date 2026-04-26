@@ -13,14 +13,42 @@ Everything common goes through `just` — see the [justfile](./justfile) for the
 ```sh
 just install          # bun install workspace deps
 just check            # tests + lint + typecheck (the commit gate)
+just run-demo 2       # boot relay + 2 browser windows on separate ports (macOS)
 just serve            # Vite dev server at http://localhost:5173
 just relay-dev        # WebSocket relay with hot reload on :8787
 just smoke-cli        # end-to-end: two CLI peers converge via a real relay
+just cli-demo         # two-client CLI demo against a running relay
 just cli --memory     # local-only CLI driver; pipe commands via stdin
 just listen <URL>     # read-only observer that prints every change as NDJSON
+just inspect FILE     # decode a saved .scratch file as NDJSON
+just stop             # tear down anything we may have left running
 ```
 
 If a freshly-installed binary (e.g. esbuild) gets SIGKILLed by macOS Gatekeeper — which happens because the repo lives in Dropbox — run `just unquarantine`, or `just fix-binaries` on Sequoia. Linux CI doesn't need either.
+
+## Try the demo
+
+`just run-demo 2` boots everything you need to see two peers converge:
+
+1. Starts the relay on `:8787` if it isn't already running.
+2. Spawns two Vite dev servers — one on `:5173`, one on `:5174`.
+3. Opens both URLs in your default browser.
+
+Each port is a separate **origin**, so each tab gets its own `peerId` (stored in `localStorage`) and its own IndexedDB. That's what makes them behave as two distinct peers instead of one — two tabs on the *same* port would share storage and act as a single peer to the relay. Click **Share** in the first window, paste the URL into the second, and start drawing — strokes flow through the encrypted relay and converge in both windows.
+
+```mermaid
+flowchart LR
+    subgraph browser["Same browser, two origins"]
+        A["Window A<br/>localhost:5173<br/>peerId A · IndexedDB A"]
+        B["Window B<br/>localhost:5174<br/>peerId B · IndexedDB B"]
+    end
+    A -- "AES-GCM ciphertext" --> R[("Relay :8787<br/>content-blind")]
+    B -- "AES-GCM ciphertext" --> R
+    R -. fanout .-> A
+    R -. fanout .-> B
+```
+
+Pass a different number for more peers: `just run-demo 4` opens four windows on `:5173`–`:5176`. Ctrl-C in the terminal where you launched it tears every process down (the relay too, unless it was already running before — in that case the script reuses it and leaves it alone on exit).
 
 ## What's in the box
 
@@ -57,7 +85,16 @@ printf 'stroke-start #ff0000 3\nstroke-point 10 10\nstroke-point 40 40\nstroke-e
 just cli --help
 ```
 
-`--verbose` streams one `{t:"change"}` event per Automerge change — the headless equivalent of the inspector drawer. `just listen <share-url>` spins up a verbose read-only observer for debugging "why aren't my two browsers syncing?".
+The CLI accepts a few flags worth knowing:
+
+```sh
+just cli --memory                 # in-memory storage (no IndexedDB)
+just cli --verbose                # one {t:"change"} event per Automerge change
+just cli --peer alice             # named peer (deterministic in logs)
+just cli --join '<share-url>'     # join a room via the share URL
+```
+
+`--verbose` is the headless equivalent of the inspector drawer. `just listen <share-url>` spins up a verbose read-only observer for debugging "why aren't my two browsers syncing?".
 
 ## Development discipline
 

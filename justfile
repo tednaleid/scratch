@@ -112,6 +112,19 @@ cli-demo:
 smoke-cli:
     bun run scripts/smoke-cli.ts
 
+# Boot the relay (if not already running) and N browser windows on separate
+# ports so each tab gets its own peerId + IndexedDB. Defaults to 2 instances.
+# macOS-only (uses `open` to launch URLs). Ctrl-C tears everything down.
+# Usage: just run-demo  |  just run-demo 2  |  just run-demo 4
+run-demo N='2':
+    bun run scripts/run-demo.ts {{N}}
+
+# Tear down anything we might have left running: relay on :8787, vite dev
+# servers on :5173-:5180, and the run-demo wrapper. SIGTERM first, then
+# SIGKILL stragglers after a grace period. Safe to run any time.
+stop:
+    bun run scripts/stop.ts
+
 # Read-only observer for a share URL — joins the room and prints every
 # Automerge change to stdout as NDJSON. Useful for debugging "why aren't my
 # two browsers syncing?" Ctrl-C to exit. Set SCRATCH_RELAY_URL if you're
