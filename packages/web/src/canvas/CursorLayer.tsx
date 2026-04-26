@@ -84,12 +84,23 @@ const layerStyle: CSSProperties = {
   overflow: 'hidden',
 }
 
+// Smooth out the per-sample snap from network presence updates by letting
+// the browser interpolate between received positions on a GPU-composited
+// transform. Linear easing chains cleanly when a new sample interrupts the
+// current transition; ease-out would stutter on direction changes. Duration
+// is tuned to ~1.5x the CURSOR_THROTTLE_MS sender cadence so the cursor
+// always reaches (or nearly reaches) the previous target before the next
+// sample, trading ~30-50ms of trailing lag for visibly smoother motion.
+const CURSOR_TRANSITION = 'transform 80ms linear'
+
 function cursorStyle(x: number, y: number): CSSProperties {
   return {
     position: 'absolute',
-    left: x,
-    top: y,
-    transform: 'translate(-2px, -2px)',
+    left: 0,
+    top: 0,
+    transform: `translate3d(${x - 2}px, ${y - 2}px, 0)`,
+    transition: CURSOR_TRANSITION,
+    willChange: 'transform',
     display: 'inline-flex',
     alignItems: 'center',
     gap: 4,
