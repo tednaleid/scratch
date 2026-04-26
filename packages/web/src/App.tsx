@@ -18,6 +18,7 @@ import { loadOrCreatePeerId, loadUserInfo, persistUserName } from './identity.js
 export function App() {
   const [peerId] = useState<PeerId>(() => loadOrCreatePeerId())
   const [opened, setOpened] = useState<OpenedDoc | null>(null)
+  const [bootError, setBootError] = useState<unknown>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -35,14 +36,21 @@ export function App() {
     // was never broadcast: setUserName from a fresh peer skips broadcast.)
     const fragmentName = parseFragmentUserName(window.location.hash)
     if (fragmentName) persistUserName(fragmentName)
-    openDoc(initialBoot, peerId).then((doc) => {
-      if (cancelled) {
-        void doc.dispose()
-        return
-      }
-      current = doc
-      setOpened(doc)
-    })
+    openDoc(initialBoot, peerId)
+      .then((doc) => {
+        if (cancelled) {
+          void doc.dispose()
+          return
+        }
+        current = doc
+        setOpened(doc)
+      })
+      .catch((err) => {
+        // Without this, a rejection here leaves the page on "Loading…"
+        // forever and the error is only visible in DevTools.
+        console.error('openDoc failed', err)
+        if (!cancelled) setBootError(err)
+      })
     return () => {
       cancelled = true
       if (current) void current.dispose()
@@ -141,9 +149,33 @@ export function App() {
           justifyContent: 'center',
           fontFamily: 'system-ui, sans-serif',
           color: '#888',
+          padding: 16,
         }}
       >
-        Loading…
+        {bootError ? (
+          <div style={{ maxWidth: 480, textAlign: 'center' }}>
+            <div style={{ color: '#c00', fontWeight: 600, marginBottom: 8 }}>
+              Failed to open document
+            </div>
+            <pre
+              style={{
+                fontSize: 12,
+                whiteSpace: 'pre-wrap',
+                textAlign: 'left',
+                background: '#f6f6f6',
+                padding: 8,
+                borderRadius: 4,
+              }}
+            >
+              {String((bootError as { message?: string })?.message ?? bootError)}
+            </pre>
+            <div style={{ marginTop: 12, fontSize: 12, color: '#888' }}>
+              Try clearing site data for this origin and reloading.
+            </div>
+          </div>
+        ) : (
+          'Loading…'
+        )}
       </div>
     )
   }
