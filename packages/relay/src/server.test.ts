@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { WebSocket as WsClient } from 'ws'
+// `ws` is the package's WebSocket implementation. Don't switch to the global
+// `WebSocket` here — Node only exposes it as a global from 22.4+, and CI's
+// Node may be older, so the test would crash with a ReferenceError.
+import { WebSocket as WsClient, type MessageEvent } from 'ws'
 import { startRelay } from './server.js'
 
 type Relay = Awaited<ReturnType<typeof startRelay>>
 
-function openClient(url: string): Promise<WebSocket> {
+function openClient(url: string): Promise<WsClient> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url)
+    const ws = new WsClient(url)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => resolve(ws)
     ws.onerror = (e) => reject(e)
   })
 }
 
-function nextFrame(ws: WebSocket, timeoutMs = 1500): Promise<Uint8Array> {
+function nextFrame(ws: WsClient, timeoutMs = 1500): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs)
     const onMsg = (ev: MessageEvent) => {
@@ -26,7 +29,7 @@ function nextFrame(ws: WebSocket, timeoutMs = 1500): Promise<Uint8Array> {
   })
 }
 
-function closedPromise(ws: WebSocket): Promise<{ code: number }> {
+function closedPromise(ws: WsClient): Promise<{ code: number }> {
   return new Promise((resolve) => {
     ws.onclose = (ev) => resolve({ code: ev.code })
   })
@@ -92,7 +95,7 @@ describe('relay server', () => {
     const tiny = await startRelay({ port: 0, host: '127.0.0.1', maxRoomSize: 1 })
     try {
       const a = await openClient(`${tiny.url}/tinyroom12`)
-      const b = new WebSocket(`${tiny.url}/tinyroom12`)
+      const b = new WsClient(`${tiny.url}/tinyroom12`)
       b.binaryType = 'arraybuffer'
       const closed = closedPromise(b)
       const { code } = await closed
