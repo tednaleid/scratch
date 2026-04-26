@@ -41,7 +41,9 @@ export {
 export {
   buildShareUrl,
   generateRoomCapability,
+  MAX_FRAGMENT_USER_NAME_LEN,
   parseFragment,
+  parseFragmentUserName,
   parseShareUrl,
   ROOM_ID_BYTES,
   ROOM_KEY_BYTES,

@@ -3,6 +3,7 @@ import {
   buildShareUrl,
   generateRoomCapability,
   parseFragment,
+  parseFragmentUserName,
   type PeerId,
 } from '@scratch/core'
 import { DrawingCanvas, type HoverInfo, type Tool } from './canvas/DrawingCanvas.js'
@@ -25,11 +26,17 @@ export function App() {
       const cap = parseFragment(window.location.hash)
       return cap ? { kind: 'room', cap } : { kind: 'solo' }
     })()
+    // URL-supplied name (e.g. `&name=Alice` from `just run-demo`) overrides
+    // the persisted localStorage identity for this session only — applied to
+    // the editor below, never written back to localStorage. That way running
+    // the demo doesn't clobber a name the user set in solo mode.
+    const fragmentName = parseFragmentUserName(window.location.hash)
     openDoc(initialBoot, peerId).then((doc) => {
       if (cancelled) {
         void doc.dispose()
         return
       }
+      if (fragmentName) doc.editor.setUserName(fragmentName)
       current = doc
       setOpened(doc)
     })
@@ -197,7 +204,10 @@ function Workspace({
   const [, setVersion] = useState(0)
   const [changeCount, setChangeCount] = useState(() => editor.getChanges().length)
   const [showInspector, setShowInspector] = useState(true)
-  const [needsName, setNeedsName] = useState(() => !loadUserInfo(editor.peerId).name)
+  // Read the editor's live user state rather than localStorage directly so
+  // that a URL-supplied name (applied in App's boot effect) also satisfies
+  // this check and doesn't trigger the prompt.
+  const [needsName, setNeedsName] = useState(() => !editor.userInfo()?.name)
   const [hovered, setHovered] = useState<HoverInfo | null>(null)
 
   useEffect(() => {

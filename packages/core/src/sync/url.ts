@@ -45,6 +45,29 @@ export function parseFragment(fragment: string): RoomCapability | null {
   return { roomId, keyBytes }
 }
 
+// Optional `&name=…` companion to the room capability. Lives in the same URL
+// fragment so it stays client-side (the relay never sees it). Used by
+// `just run-demo` to pre-seed Alice/Bob/Carol identities; could also be
+// hand-typed for a one-off "join as <name>" link.
+export const MAX_FRAGMENT_USER_NAME_LEN = 32
+
+// C0 controls (NUL..US) and DEL — never legal in a display name, and a regex
+// character class with literal control bytes won't even parse, so use \x
+// escapes to keep the source ASCII-clean.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+
+export function parseFragmentUserName(fragment: string): string | null {
+  const raw = fragment.startsWith('#') ? fragment.slice(1) : fragment
+  if (!raw) return null
+  const name = new URLSearchParams(raw).get('name')
+  if (name === null) return null
+  const trimmed = name.trim()
+  if (!trimmed || trimmed.length > MAX_FRAGMENT_USER_NAME_LEN) return null
+  if (CONTROL_CHAR_RE.test(trimmed)) return null
+  return trimmed
+}
+
 function extractFragment(url: string): string | null {
   const i = url.indexOf('#')
   if (i < 0) return null

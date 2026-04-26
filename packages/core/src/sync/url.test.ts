@@ -3,7 +3,9 @@ import { base64UrlDecode, base64UrlEncode } from './base64url.js'
 import {
   buildShareUrl,
   generateRoomCapability,
+  MAX_FRAGMENT_USER_NAME_LEN,
   parseFragment,
+  parseFragmentUserName,
   parseShareUrl,
   ROOM_KEY_BYTES,
 } from './url.js'
@@ -71,5 +73,50 @@ describe('room capability', () => {
     const parsed = parseShareUrl(url)
     expect(parsed?.roomId).toBe(cap.roomId)
     expect(parsed?.keyBytes).toEqual(cap.keyBytes)
+  })
+})
+
+describe('parseFragmentUserName', () => {
+  const key = base64UrlEncode(new Uint8Array(32))
+
+  it('returns null when no fragment', () => {
+    expect(parseFragmentUserName('')).toBeNull()
+    expect(parseFragmentUserName('#')).toBeNull()
+  })
+
+  it('returns null when no name param', () => {
+    expect(parseFragmentUserName(`#roomId=abcdefghij12&key=${key}`)).toBeNull()
+  })
+
+  it('extracts a simple name alongside the room capability', () => {
+    expect(
+      parseFragmentUserName(`#roomId=abcdefghij12&key=${key}&name=Alice`),
+    ).toBe('Alice')
+  })
+
+  it('decodes percent-encoded names', () => {
+    expect(
+      parseFragmentUserName(`#name=${encodeURIComponent('Grace Hopper')}`),
+    ).toBe('Grace Hopper')
+  })
+
+  it('trims surrounding whitespace', () => {
+    expect(parseFragmentUserName('#name=%20%20Carol%20%20')).toBe('Carol')
+  })
+
+  it('rejects empty after trim', () => {
+    expect(parseFragmentUserName('#name=')).toBeNull()
+    expect(parseFragmentUserName('#name=%20%20%20')).toBeNull()
+  })
+
+  it(`rejects names longer than ${MAX_FRAGMENT_USER_NAME_LEN} chars`, () => {
+    const tooLong = 'x'.repeat(MAX_FRAGMENT_USER_NAME_LEN + 1)
+    expect(parseFragmentUserName(`#name=${tooLong}`)).toBeNull()
+  })
+
+  it('rejects control characters', () => {
+    expect(parseFragmentUserName(`#name=alice%00bob`)).toBeNull()
+    expect(parseFragmentUserName(`#name=alice%0Abob`)).toBeNull()
+    expect(parseFragmentUserName(`#name=alice%09bob`)).toBeNull()
   })
 })

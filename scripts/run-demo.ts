@@ -31,6 +31,16 @@ const POLL_INTERVAL_MS = 200
 // IndexedDB history; equivalent to clicking the **New** toolbar button).
 const DEMO_ROOM_ID = '9ECZ5Kx49f99'
 
+// One name per browser window opened by a single launch. The first browser
+// is Alice, the second Bob, and so on. The name rides in the URL fragment
+// (`&name=…`) and is applied in-memory by the web app for this session only —
+// it does NOT overwrite a name the user may have previously persisted in
+// localStorage.
+const DEMO_NAMES = [
+  'Alice', 'Bob', 'Carol', 'Dave',
+  'Eve',   'Frank', 'Grace', 'Heidi',
+] as const
+
 type Child = { name: string; proc: Subprocess }
 
 const children: Child[] = []
@@ -167,14 +177,15 @@ async function main(): Promise<void> {
   const cap = resolveCapability(fresh)
   log(`demo room: ${cap.roomId}${fresh ? ' (fresh roomId)' : ' (stable roomId, drawings persist)'}`)
   log(`encryption key generated for this launch — old tabs can't decrypt today's frames`)
-  // The share URL fragment (roomId + key) is the same across ports; only the
-  // host:port changes per origin. Print one representative so it can be
-  // copied for `just listen` / mobile / extra clients in this launch.
+  // The roomId+key portion of the fragment is shared across all browsers in
+  // this launch; only the host:port and the per-window `name=` differ. Print
+  // a "no-name" representative URL for copying into `just listen` etc.
   log(`share URL: ${buildShareUrl(`http://localhost:${ports[0]!}/`, cap)}`)
 
-  for (const port of ports) {
-    const url = buildShareUrl(`http://localhost:${port}/`, cap)
-    log(`opening ${url}`)
+  for (const [i, port] of ports.entries()) {
+    const name = DEMO_NAMES[i % DEMO_NAMES.length]!
+    const url = `${buildShareUrl(`http://localhost:${port}/`, cap)}&name=${encodeURIComponent(name)}`
+    log(`opening ${name.padEnd(5)} → ${url}`)
     Bun.spawn({ cmd: ['open', url], stdout: 'inherit', stderr: 'inherit' })
   }
 
