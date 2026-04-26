@@ -26,17 +26,20 @@ export function App() {
       const cap = parseFragment(window.location.hash)
       return cap ? { kind: 'room', cap } : { kind: 'solo' }
     })()
-    // URL-supplied name (e.g. `&name=Alice` from `just run-demo`) overrides
-    // the persisted localStorage identity for this session only — applied to
-    // the editor below, never written back to localStorage. That way running
-    // the demo doesn't clobber a name the user set in solo mode.
+    // URL-supplied name (e.g. `&name=Alice` from `just run-demo`) is persisted
+    // to localStorage so bootstrap's existing setUserName-from-localStorage
+    // path applies it on first open AND so the re-apply effect below has a
+    // source of truth when the doc later wipes our user entry. (That happens
+    // when we're fresh and adopt another peer's snapshot via replaceFromBytes
+    // — the snapshot doesn't include our local users[me] change because it
+    // was never broadcast: setUserName from a fresh peer skips broadcast.)
     const fragmentName = parseFragmentUserName(window.location.hash)
+    if (fragmentName) persistUserName(fragmentName)
     openDoc(initialBoot, peerId).then((doc) => {
       if (cancelled) {
         void doc.dispose()
         return
       }
-      if (fragmentName) doc.editor.setUserName(fragmentName)
       current = doc
       setOpened(doc)
     })
@@ -45,6 +48,24 @@ export function App() {
       if (current) void current.dispose()
     }
   }, [peerId])
+
+  // After replaceFromBytes (when we adopt another peer's snapshot), our own
+  // users[me] entry is gone — the snapshot we adopted came from a peer who
+  // never received our setUserName change (we were fresh when it was made,
+  // so it never broadcast). Re-apply from localStorage whenever the doc
+  // changes and our user info is missing. setUserName is a no-op when the
+  // name already matches, so this can't loop.
+  useEffect(() => {
+    if (!opened) return
+    const reapply = (): void => {
+      if (!opened.editor.userInfo()?.name) {
+        const stored = loadUserInfo(opened.editor.peerId).name
+        if (stored) opened.editor.setUserName(stored)
+      }
+    }
+    reapply()
+    return opened.editor.onChange(reapply)
+  }, [opened])
 
   const sharing = useRef(false)
   const [shareMessage, setShareMessage] = useState<string | undefined>(undefined)
